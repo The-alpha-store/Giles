@@ -875,27 +875,111 @@ Try opening the center Console orb and typing:
     }
 
     fun listZipEntries(item: OrbynItem): List<Pair<String, Long>> {
-        val out = mutableListOf<Pair<String, Long>>()
+        return listZipEntriesDetailed(item).map { it.name to it.sizeBytes }
+    }
+
+    fun listZipEntriesDetailed(item: OrbynItem, maxEntries: Int = 500): List<ZipEntryDetail> {
+        val out = mutableListOf<ZipEntryDetail>()
         if (item.absolutePath != null) {
             ZipFile(File(item.absolutePath)).use { zf ->
                 val entries = zf.entries()
-                while (entries.hasMoreElements() && out.size < 120) {
+                while (entries.hasMoreElements() && out.size < maxEntries) {
                     val e = entries.nextElement()
-                    out.add(e.name to e.size.coerceAtLeast(0L))
+                    out.add(
+                        ZipEntryDetail(
+                            name = e.name,
+                            sizeBytes = e.size.coerceAtLeast(0L),
+                            compressedBytes = e.compressedSize.coerceAtLeast(0L),
+                            isDirectory = e.isDirectory,
+                        ),
+                    )
                 }
             }
         } else if (item.contentUriString != null) {
             context.contentResolver.openInputStream(Uri.parse(item.contentUriString))?.use { stream ->
                 ZipInputStream(BufferedInputStream(stream)).use { zis ->
                     var e = zis.nextEntry
-                    while (e != null && out.size < 120) {
-                        out.add(e.name to e.size.coerceAtLeast(0L))
+                    while (e != null && out.size < maxEntries) {
+                        out.add(
+                            ZipEntryDetail(
+                                name = e.name,
+                                sizeBytes = e.size.coerceAtLeast(0L),
+                                compressedBytes = e.compressedSize.coerceAtLeast(0L),
+                                isDirectory = e.isDirectory,
+                            ),
+                        )
                         e = zis.nextEntry
                     }
                 }
             }
         }
         return out
+    }
+
+    fun readZipEntryBytes(item: OrbynItem, entryName: String, maxBytes: Int = 256_000): ByteArray? {
+        if (item.absolutePath != null) {
+            ZipFile(File(item.absolutePath)).use { zf ->
+                val entry = zf.getEntry(entryName) ?: return null
+                zf.getInputStream(entry).use { input ->
+                    return input.readNBytesCompat(maxBytes)
+                }
+            }
+        } else if (item.contentUriString != null) {
+            context.contentResolver.openInputStream(Uri.parse(item.contentUriString))?.use { stream ->
+                ZipInputStream(BufferedInputStream(stream)).use { zis ->
+                    var e = zis.nextEntry
+                    while (e != null) {
+                        if (e.name == entryName) return zis.readNBytesCompat(maxBytes)
+                        e = zis.nextEntry
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    fun extractSingleZipEntry(item: OrbynItem, entryName: String): File {
+        val fallbackDir = File(vaultRoot, "Archives/${item.name.substringBeforeLast('.').ifBlank { "extracted" }}").apply { mkdirs() }
+        val parentDir = if (item.absolutePath != null && item.isWritable) {
+            File(item.parentPath, item.name.substringBeforeLast('.').ifBlank { "extracted" }).apply { mkdirs() }
+                .takeIf { it.canWrite() } ?: fallbackDir
+        } else {
+            fallbackDir
+        }
+        val cleanLeaf = sanitizeName(entryName.substringAfterLast('/').ifBlank { "entry" })
+        val outFile = uniqueFile(parentDir, cleanLeaf, isFolder = false)
+        val rawStream = when {
+            item.absolutePath != null -> FileInputStream(File(item.absolutePath))
+            item.contentUriString != null -> context.contentResolver.openInputStream(Uri.parse(item.contentUriString))
+            else -> null
+        } ?: error("Cannot open archive")
+
+        rawStream.use { stream ->
+            ZipInputStream(BufferedInputStream(stream)).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    if (e.name == entryName && !e.isDirectory) {
+                        FileOutputStream(outFile).use { fos -> zis.copyTo(fos) }
+                        return outFile
+                    }
+                    e = zis.nextEntry
+                }
+            }
+        }
+        error("Entry not found inside archive")
+    }
+
+    private fun java.io.InputStream.readNBytesCompat(maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        while (total < maxBytes) {
+            val read = this.read(buf, 0, minOf(buf.size, maxBytes - total))
+            if (read <= 0) break
+            out.write(buf, 0, read)
+            total += read
+        }
+        return out.toByteArray()
     }
 
     fun extractZipArchive(item: OrbynItem): File {
@@ -1066,18 +1150,30 @@ Try opening the center Console orb and typing:
         }
 
         fun isTextLike(ext: String): Boolean = ext.uppercase(Locale.US) in setOf(
-            "TXT", "MD", "KT", "KTS", "JAVA", "SQL", "JSON", "XML", "CSV", "LOG", "YAML", "YML", "PY", "JS", "TS", "HTML", "CSS", "SH", "GRADLE", "TOML", "CONF", "INI", "PROPS", "PROPERTIES",
+            "TXT", "MD", "MARKDOWN", "KT", "KTS", "JAVA", "SQL", "JSON", "JSONL", "XML", "CSV", "TSV", "LOG",
+            "YAML", "YML", "PY", "JS", "JSX", "TS", "TSX", "HTML", "HTM", "CSS", "SCSS", "SH", "BASH",
+            "GRADLE", "TOML", "CONF", "CFG", "INI", "ENV", "PROPS", "PROPERTIES", "C", "CPP", "CC", "H", "HPP",
+            "GO", "RS", "RB", "PHP", "SWIFT", "DART", "VUE", "TEX", "SRT", "VTT", "SVG", "DIFF", "PATCH", "GITIGNORE",
+            "LICENSE", "MAKEFILE", "DOCKERFILE", "NFO",
+        )
+
+        fun isOfficeDocument(ext: String): Boolean = ext.uppercase(Locale.US) in setOf(
+            "DOCX", "XLSX", "PPTX", "ODT", "ODS", "ODP", "EPUB", "RTF",
+        )
+
+        fun isArchiveLike(ext: String): Boolean = ext.uppercase(Locale.US) in setOf(
+            "ZIP", "JAR", "CBZ",
         )
 
         fun classifyCategory(ext: String, mime: String, parentPath: String): FileCategory {
             val upper = ext.uppercase(Locale.US)
             return when {
-                upper == "APK" || mime == "application/vnd.android.package-archive" -> FileCategory.APKS
+                upper == "APK" || upper == "XAPK" || mime == "application/vnd.android.package-archive" -> FileCategory.APKS
                 parentPath.contains("Download", ignoreCase = true) && !mime.startsWith("image/") && !mime.startsWith("video/") -> FileCategory.DOWNLOADS
-                mime.startsWith("image/") || upper in setOf("PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP", "HEIC") -> FileCategory.IMAGES
-                mime.startsWith("video/") || upper in setOf("MP4", "MKV", "MOV", "AVI", "WEBM") -> FileCategory.VIDEOS
-                mime.startsWith("audio/") || upper in setOf("MP3", "WAV", "M4A", "OGG", "FLAC", "AAC", "OPUS") -> FileCategory.AUDIO
-                upper in setOf("ZIP", "RAR", "7Z", "TAR", "GZ", "BAK") -> FileCategory.ARCHIVES
+                mime.startsWith("image/") || upper in setOf("PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP", "HEIC", "HEIF") -> FileCategory.IMAGES
+                mime.startsWith("video/") || upper in setOf("MP4", "MKV", "MOV", "AVI", "WEBM", "3GP", "M4V", "FLV") -> FileCategory.VIDEOS
+                mime.startsWith("audio/") || upper in setOf("MP3", "WAV", "M4A", "OGG", "FLAC", "AAC", "OPUS", "WMA", "AMR") -> FileCategory.AUDIO
+                upper in setOf("ZIP", "RAR", "7Z", "TAR", "GZ", "BAK", "JAR", "CBZ") -> FileCategory.ARCHIVES
                 else -> FileCategory.DOCUMENTS
             }
         }
@@ -1085,14 +1181,36 @@ Try opening the center Console orb and typing:
         fun classifyPreview(ext: String, mime: String): PreviewKind {
             val upper = ext.uppercase(Locale.US)
             return when {
+                upper == "APK" || mime == "application/vnd.android.package-archive" -> PreviewKind.APK
                 upper == "PDF" || mime == "application/pdf" -> PreviewKind.PDF
-                mime.startsWith("image/") || upper in setOf("PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP", "HEIC") -> PreviewKind.IMAGE
-                mime.startsWith("audio/") || upper in setOf("MP3", "WAV", "M4A", "OGG", "FLAC", "AAC", "OPUS") -> PreviewKind.AUDIO
-                mime.startsWith("video/") || upper in setOf("MP4", "MKV", "MOV", "WEBM") -> PreviewKind.VIDEO
-                upper == "ZIP" -> PreviewKind.ARCHIVE
-                isTextLike(upper) || mime.startsWith("text/") -> PreviewKind.CODE
+                isOfficeDocument(upper) -> PreviewKind.DOCUMENT
+                mime.startsWith("image/") || upper in setOf("PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP", "HEIC", "HEIF") -> PreviewKind.IMAGE
+                mime.startsWith("audio/") || upper in setOf("MP3", "WAV", "M4A", "OGG", "FLAC", "AAC", "OPUS", "AMR") -> PreviewKind.AUDIO
+                mime.startsWith("video/") || upper in setOf("MP4", "MKV", "MOV", "WEBM", "AVI", "3GP", "M4V") -> PreviewKind.VIDEO
+                isArchiveLike(upper) -> PreviewKind.ARCHIVE
+                isTextLike(upper) || mime.startsWith("text/") || mime == "application/json" || mime == "application/xml" -> PreviewKind.CODE
                 else -> PreviewKind.NONE
             }
         }
+    }
+
+    /** Stages a SAF content URI into cacheDir so native File APIs (PackageManager, ZipFile, etc.) can inspect it. */
+    fun resolveReadableFile(item: OrbynItem, cacheSubdir: String = "viewer_stage"): File? {
+        if (item.absolutePath != null) {
+            val f = File(item.absolutePath)
+            if (f.exists() && f.canRead()) return f
+        }
+        val uriStr = item.contentUriString ?: return null
+        return runCatching {
+            val dir = File(context.cacheDir, cacheSubdir).apply { mkdirs() }
+            val safeName = sanitizeName(item.name)
+            val staged = File(dir, "${item.id.hashCode()}_$safeName")
+            if (!staged.exists() || staged.length() != item.sizeBytes) {
+                context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { input ->
+                    BufferedOutputStream(FileOutputStream(staged)).use { output -> input.copyTo(output) }
+                } ?: return null
+            }
+            staged
+        }.getOrNull()
     }
 }

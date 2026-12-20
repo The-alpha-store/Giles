@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -88,6 +90,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,8 +104,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -115,6 +121,7 @@ import com.example.data.FileCategory
 import com.example.data.MountedSafFolder
 import com.example.data.OrbynItem
 import com.example.data.OrbynSpace
+import com.example.data.OrbynThumbnailCache
 import com.example.data.PreviewKind
 import com.example.data.StorageBreakdown
 import com.example.data.StorageVolumeKind
@@ -730,8 +737,9 @@ fun fileTypeVisuals(item: OrbynItem): Pair<ImageVector, Color> {
     val ext = OrbynThemeTokens.colors
     return when {
         item.isFolder -> Icons.Rounded.Folder to ext.amberWarning
-        item.extension.equals("APK", ignoreCase = true) -> Icons.Outlined.Android to ext.emeraldPulse
+        item.previewKind == PreviewKind.APK || item.extension.equals("APK", ignoreCase = true) -> Icons.Outlined.Android to ext.emeraldPulse
         item.previewKind == PreviewKind.PDF -> Icons.Outlined.PictureAsPdf to ext.dangerRed
+        item.previewKind == PreviewKind.DOCUMENT -> Icons.Outlined.Description to ext.cobaltBlue
         item.previewKind == PreviewKind.IMAGE -> Icons.Outlined.Image to ext.emeraldPulse
         item.previewKind == PreviewKind.VIDEO -> Icons.Outlined.VideoFile to ext.electricViolet
         item.previewKind == PreviewKind.AUDIO -> Icons.Outlined.AudioFile to ext.cyanPulse
@@ -752,7 +760,23 @@ fun OrbynFileRow(
     modifier: Modifier = Modifier,
 ) {
     val ext = OrbynThemeTokens.colors
+    val context = LocalContext.current
     val (icon, tint) = fileTypeVisuals(item)
+    val supportsThumb = !item.isFolder && item.previewKind in setOf(
+        PreviewKind.IMAGE,
+        PreviewKind.VIDEO,
+        PreviewKind.AUDIO,
+        PreviewKind.PDF,
+        PreviewKind.APK,
+    )
+    var thumbBitmap by remember(item.id, item.modifiedMillis) {
+        mutableStateOf(if (supportsThumb) OrbynThumbnailCache.peekBitmap(item, 128) else null)
+    }
+    LaunchedEffect(item.id, item.modifiedMillis, supportsThumb) {
+        if (supportsThumb && thumbBitmap == null) {
+            thumbBitmap = OrbynThumbnailCache.load(context, item, targetPx = 128).bitmap
+        }
+    }
 
     Surface(
         onClick = { if (showCheckbox && onToggleCheck != null) onToggleCheck() else onClick() },
@@ -781,13 +805,34 @@ fun OrbynFileRow(
             }
             Box(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(tint.copy(alpha = 0.14f))
                     .border(1.dp, tint.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                val bmp = thumbBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = item.name,
+                        contentScale = if (item.previewKind == PreviewKind.APK) ContentScale.Fit else ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().padding(if (item.previewKind == PreviewKind.APK) 4.dp else 0.dp),
+                    )
+                    if (item.previewKind == PreviewKind.VIDEO) {
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.62f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                } else {
+                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -889,9 +934,11 @@ fun FileContextBottomSheet(
     onArchiveOrExtract: () -> Unit,
     onProperties: () -> Unit,
     onDelete: () -> Unit,
+    onOpenOrInstall: (() -> Unit)? = null,
 ) {
     val ext = OrbynThemeTokens.colors
     val isZip = item.extension.equals("ZIP", ignoreCase = true)
+    val isApk = item.previewKind == PreviewKind.APK || item.extension.equals("APK", ignoreCase = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -907,6 +954,9 @@ fun FileContextBottomSheet(
             Text(item.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text("${item.sourceLabel} · ${item.sizeLabel} · ${item.accessLabel}", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(6.dp))
+            if (isApk && onOpenOrInstall != null) {
+                SheetActionRow(Icons.Outlined.Android, "Install / Inspect APK", ext.emeraldPulse, onClick = onOpenOrInstall)
+            }
             SheetActionRow(Icons.Outlined.ContentCopy, "Copy to clipboard (cross-volume)", ext.emeraldPulse, onClick = onCopy)
             SheetActionRow(Icons.Outlined.ContentCut, "Cut / Move via clipboard", ext.cyanPulse, enabled = item.isWritable, onClick = onCut)
             SheetActionRow(Icons.AutoMirrored.Outlined.DriveFileMove, "Move to folder…", ext.cobaltBlue, enabled = item.isWritable, onClick = onMove)

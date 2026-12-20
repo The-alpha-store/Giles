@@ -42,10 +42,12 @@ enum class FileCategory(val label: String) {
 enum class PreviewKind(val label: String) {
     CODE("Code / Text"),
     PDF("PDF"),
+    DOCUMENT("Document"),
     IMAGE("Image"),
     AUDIO("Audio"),
     VIDEO("Video"),
     ARCHIVE("Archive"),
+    APK("APK Installer"),
     NONE("File"),
 }
 
@@ -148,6 +150,13 @@ data class DuplicateSet(
     val reclaimableBytes: Long
         get() = if (items.size > 1) sizeBytes * (items.size - 1) else 0L
 }
+
+data class ZipEntryDetail(
+    val name: String,
+    val sizeBytes: Long,
+    val compressedBytes: Long,
+    val isDirectory: Boolean,
+)
 
 data class StorageBreakdown(
     val deviceUsedBytes: Long = 0L,

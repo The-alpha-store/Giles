@@ -1,10 +1,12 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +39,8 @@ import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Security
@@ -45,6 +49,7 @@ import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,12 +62,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +83,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.FileCategory
 import com.example.data.OrbynItem
+import com.example.data.OrbynThumbnailCache
+import com.example.data.PreviewKind
 import com.example.data.StorageVolumeInfo
 import com.example.data.StorageVolumeKind
 import com.example.ui.ClipboardState
@@ -330,6 +345,12 @@ fun FileExplorerScreen(
                 FilterMiniChip(Icons.AutoMirrored.Outlined.Sort, explorerState.sortMode.label, false, onCycleSort)
                 FilterMiniChip(Icons.Outlined.FilterList, explorerState.categoryFilter.label, explorerState.categoryFilter != FileCategory.ALL, onCycleTypeFilter)
                 FilterMiniChip(
+                    if (explorerState.isGridMode) Icons.Outlined.GridView else Icons.Outlined.ViewList,
+                    if (explorerState.isGridMode) "Thumbnails ON" else "Thumbnails",
+                    explorerState.isGridMode,
+                    onToggleViewMode,
+                )
+                FilterMiniChip(
                     if (explorerState.showHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
                     if (explorerState.showHidden) "Dotfiles ON" else "Dotfiles OFF",
                     explorerState.showHidden,
@@ -415,40 +436,23 @@ fun FileExplorerScreen(
 
                 explorerState.isGridMode -> {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(148.dp),
+                        columns = GridCells.Adaptive(146.dp),
                         contentPadding = PaddingValues(bottom = 128.dp, top = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         gridItems(items, key = { it.id }) { item ->
-                            val (icon, tint) = fileTypeVisuals(item)
                             val selected = item.id in explorerState.selectedIds
-                            Surface(
+                            OrbynThumbnailGridCard(
+                                item = item,
+                                isSelected = selected,
+                                showCheckbox = explorerState.isSelectMode,
                                 onClick = {
                                     if (explorerState.isSelectMode) onToggleItemSelected(item.id) else onOpenItem(item)
                                 },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (selected) ext.emeraldPulse.copy(alpha = 0.14f) else ext.glassSurface,
-                                border = BorderStroke(1.dp, if (selected) ext.emeraldPulse else ext.borderSubtle),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(11.dp))
-                                            .background(tint.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
-                                    }
-                                    Text(item.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(item.sizeLabel, style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
+                                onMoreClick = { onMoreClick(item) },
+                            )
                         }
                     }
                 }
@@ -511,6 +515,204 @@ private fun FilterMiniChip(
         ) {
             Icon(icon, contentDescription = null, tint = if (active) ext.emeraldPulse else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             Text(label, style = MonoSmallStyle.copy(fontSize = 11.sp), color = if (active) ext.emeraldPulse else MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun OrbynThumbnailGridCard(
+    item: OrbynItem,
+    isSelected: Boolean,
+    showCheckbox: Boolean,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit,
+) {
+    val ext = OrbynThemeTokens.colors
+    val context = LocalContext.current
+    val (icon, tint) = fileTypeVisuals(item)
+    val shouldLoad = !item.isFolder && item.previewKind in setOf(
+        PreviewKind.IMAGE,
+        PreviewKind.VIDEO,
+        PreviewKind.AUDIO,
+        PreviewKind.PDF,
+        PreviewKind.APK,
+        PreviewKind.CODE,
+    )
+
+    var thumbBitmap by remember(item.id, item.modifiedMillis) {
+        mutableStateOf(if (shouldLoad) OrbynThumbnailCache.peekBitmap(item, 280) else null)
+    }
+    var videoDuration by remember(item.id) {
+        mutableStateOf(if (item.previewKind == PreviewKind.VIDEO) OrbynThumbnailCache.peekDuration(item) else null)
+    }
+    var textSnippet by remember(item.id, item.modifiedMillis) {
+        mutableStateOf(if (item.previewKind == PreviewKind.CODE) OrbynThumbnailCache.peekSnippet(item) else null)
+    }
+
+    LaunchedEffect(item.id, item.modifiedMillis, shouldLoad) {
+        if (shouldLoad && thumbBitmap == null && (item.previewKind != PreviewKind.CODE || textSnippet == null)) {
+            val res = OrbynThumbnailCache.load(context, item, targetPx = 280, includeTextSnippet = item.previewKind == PreviewKind.CODE)
+            if (res.bitmap != null) thumbBitmap = res.bitmap
+            if (res.videoDurationLabel != null) videoDuration = res.videoDurationLabel
+            if (res.textSnippet != null) textSnippet = res.textSnippet
+        }
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) ext.emeraldPulse.copy(alpha = 0.14f) else ext.glassSurface,
+        border = BorderStroke(1.dp, if (isSelected) ext.emeraldPulse else ext.borderSubtle),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column {
+            // Visual Thumbnail Preview Stage
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.22f)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(tint.copy(alpha = 0.16f), MaterialTheme.colorScheme.surfaceContainerLowest),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = thumbBitmap
+                when {
+                    bmp != null -> {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = item.name,
+                            contentScale = if (item.previewKind == PreviewKind.APK) ContentScale.Fit else ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(if (item.previewKind == PreviewKind.APK) 18.dp else 0.dp),
+                        )
+                        if (item.previewKind == PreviewKind.VIDEO || item.previewKind == PreviewKind.AUDIO) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.62f))
+                                    .border(1.dp, ext.emeraldPulse.copy(alpha = 0.7f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
+                    item.previewKind == PreviewKind.CODE && !textSnippet.isNullOrBlank() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                .padding(10.dp),
+                        ) {
+                            Text(
+                                text = textSnippet!!,
+                                style = MonoSmallStyle.copy(fontSize = 9.sp, lineHeight = 12.sp),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(tint.copy(alpha = 0.16f))
+                                .border(1.dp, tint.copy(alpha = 0.3f), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
+                        }
+                    }
+                }
+
+                // Format pill badge (top-left)
+                if (!item.isFolder && item.extension.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Black.copy(alpha = 0.68f),
+                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
+                    ) {
+                        Text(
+                            text = item.extension.take(5),
+                            style = MonoSmallStyle.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                            color = if (item.previewKind == PreviewKind.APK) ext.emeraldPulse else Color.White,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
+                // Selection indicator (top-right)
+                if (showCheckbox) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        tint = if (isSelected) ext.emeraldPulse else Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(22.dp)
+                            .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                    )
+                }
+
+                // Video duration badge (bottom-right)
+                if (!videoDuration.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+                    ) {
+                        Text(
+                            text = videoDuration!!,
+                            style = MonoSmallStyle.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+
+            // Metadata footer
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = item.name,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = item.sizeLabel,
+                        style = MonoSmallStyle.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                IconButton(
+                    onClick = onMoreClick,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.MoreVert,
+                        contentDescription = "More options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }

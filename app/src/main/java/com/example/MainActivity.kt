@@ -630,6 +630,7 @@ private fun OrbynAppShell(
                                             viewModel.setActiveSpace(spaceId)
                                             navigateToRoute(OrbynTab.SPACES.route)
                                         },
+                                        onToast = { viewModel.showToast(it) },
                                     )
                                 }
                             }
@@ -669,6 +670,10 @@ private fun OrbynAppShell(
             },
             onProperties = { propertiesTarget = item; contextSheetItem = null },
             onDelete = { viewModel.deleteItems(setOf(item.id)); contextSheetItem = null },
+            onOpenOrInstall = {
+                openItemDetails(item)
+                contextSheetItem = null
+            },
         )
     }
 
