@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +13,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,54 +27,53 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.Article
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.BusinessCenter
-import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DarkMode
-import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.DriveFileMove
-import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.FolderShared
-import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.LightMode
-import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NoteAdd
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.School
-import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.outlined.Workspaces
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -79,10 +83,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,159 +95,219 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.ui.unit.sp
 import com.example.data.AccentKind
+import com.example.data.FileCategory
 import com.example.data.MountedSafFolder
 import com.example.data.OrbynItem
 import com.example.data.OrbynSpace
+import com.example.data.PreviewKind
 import com.example.data.StorageBreakdown
+import com.example.data.StorageVolumeKind
 import com.example.ui.theme.MonoSmallStyle
 import com.example.ui.theme.OrbynThemeTokens
-import java.util.Locale
+import kotlin.math.ceil
 
-enum class OrbynTab(val route: String, val labelRes: Int) {
-    HOME("home", R.string.nav_home),
-    EXPLORE("explore", R.string.nav_explore),
-    SPACES("spaces", R.string.nav_spaces),
-    GRAPH("graph", R.string.nav_graph),
-    ACTIVITY("activity", R.string.nav_activity),
+enum class OrbynTab(val route: String, val label: String) {
+    HOME("home", "Home"),
+    FILES("files", "Files"),
+    GRAPH("graph", "Graph"),
+    VOLUMES("volumes", "Volumes"),
+    SPACES("spaces", "Spaces"),
+    TIMELINE("timeline", "Timeline"),
 }
 
 @Composable
 fun accentColorFor(kind: AccentKind): Color {
     val ext = OrbynThemeTokens.colors
     return when (kind) {
+        AccentKind.EMERALD -> ext.emeraldPulse
         AccentKind.VIOLET -> ext.electricViolet
         AccentKind.COBALT -> ext.cobaltBlue
         AccentKind.CYAN -> ext.cyanPulse
+        AccentKind.AMBER -> ext.amberWarning
     }
-}
-
-fun spaceIconFor(iconKey: String): ImageVector = when (iconKey) {
-    "school" -> Icons.Outlined.School
-    "folder_shared" -> Icons.Outlined.FolderShared
-    "science" -> Icons.Outlined.Science
-    "business_center" -> Icons.Outlined.BusinessCenter
-    else -> Icons.Outlined.Workspaces
 }
 
 @Composable
-fun itemVisualStyle(item: OrbynItem): Pair<ImageVector, Color> {
+fun OrbynAmbientBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     val ext = OrbynThemeTokens.colors
-    if (item.isFolder) {
-        return if (item.isHidden) {
-            Icons.Outlined.FolderOff to MaterialTheme.colorScheme.onSurfaceVariant
-        } else {
-            Icons.Rounded.Folder to ext.cobaltBlue
-        }
+    val bg = MaterialTheme.colorScheme.background
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = if (ext.isDark) {
+                        listOf(ext.ambientGlow.copy(alpha = 0.42f), bg, bg)
+                    } else {
+                        listOf(ext.ambientGlow.copy(alpha = 0.35f), bg, bg)
+                    },
+                    center = Offset(300f, 120f),
+                    radius = 1200f,
+                ),
+            ),
+    ) {
+        content()
     }
-    return when (item.extension.uppercase(Locale.US)) {
-        "KT", "KTS", "JAVA", "JSON", "XML", "PY", "JS", "TS", "HTML", "CSS" -> Icons.Outlined.Code to ext.electricViolet
-        "SQL", "DB", "CSV" -> Icons.Outlined.Storage to ext.cyanPulse
-        "PDF" -> Icons.Outlined.PictureAsPdf to ext.cobaltBlue
-        "PNG", "JPG", "JPEG", "WEBP", "GIF" -> Icons.Outlined.Image to ext.cyanPulse
-        "DOCX", "DOC", "TXT", "MD", "LOG" -> Icons.Outlined.Article to ext.cobaltBlue
-        "MP3", "WAV", "M4A", "OGG", "FLAC" -> Icons.Outlined.GraphicEq to ext.electricViolet
-        "MP4", "MKV", "MOV", "WEBM" -> Icons.Outlined.Movie to ext.electricViolet
-        "ZIP", "BAK", "7Z", "TAR", "GZ" -> Icons.Outlined.Archive to ext.cyanPulse
-        else -> Icons.Outlined.Description to ext.cobaltBlue
+}
+
+@Composable
+fun OrbynBrandOrb(
+    size: Dp = 28.dp,
+    modifier: Modifier = Modifier,
+) {
+    val ext = OrbynThemeTokens.colors
+    val emerald = ext.emeraldPulse
+    val cyan = ext.cyanPulse
+    val violet = ext.electricViolet
+    Canvas(modifier = modifier.size(size)) {
+        val r = this.size.minDimension / 2f
+        val c = Offset(this.size.width / 2f, this.size.height / 2f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(emerald.copy(alpha = 0.38f), Color.Transparent),
+                center = c,
+                radius = r,
+            ),
+            radius = r,
+            center = c,
+        )
+        drawCircle(
+            brush = Brush.sweepGradient(
+                colors = listOf(emerald, cyan, violet, emerald),
+                center = c,
+            ),
+            radius = r * 0.72f,
+            center = c,
+            style = Stroke(width = r * 0.22f, cap = StrokeCap.Round),
+        )
+        drawCircle(
+            color = emerald.copy(alpha = 0.85f),
+            radius = r * 0.24f,
+            center = c,
+        )
     }
 }
 
 @Composable
 fun OrbynTopBar(
     userInitials: String,
-    onOpenCommandSearch: () -> Unit,
+    hasActivePermissionWarning: Boolean,
+    onQuickCreate: () -> Unit,
+    onOpenTimeline: () -> Unit,
     onOpenProfileSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ext = OrbynThemeTokens.colors
-    Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        modifier = modifier.fillMaxWidth(),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OrbynBrandOrb(size = 28.dp)
+            Text(
+                text = "ORBYN",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.6.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (hasActivePermissionWarning) ext.amberWarning.copy(alpha = 0.16f) else ext.emeraldPulse.copy(alpha = 0.14f),
+                border = BorderStroke(
+                    1.dp,
+                    if (hasActivePermissionWarning) ext.amberWarning.copy(alpha = 0.5f) else ext.emeraldPulse.copy(alpha = 0.4f),
+                ),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ext.electricViolet),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ViewInAr,
-                            contentDescription = stringResource(R.string.cd_brand_logo),
-                            tint = Color.White,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                    Text(
-                        text = stringResource(R.string.brand_orbyn),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                Text(
+                    text = if (hasActivePermissionWarning) "LIMITED" else "OS R/W",
+                    style = MonoSmallStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (hasActivePermissionWarning) ext.amberWarning else ext.emeraldPulse,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+            }
+        }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = onQuickCreate,
+                modifier = Modifier.testTag("topbar_create_button"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ext.emeraldPulse.copy(alpha = 0.14f))
+                        .border(1.dp, ext.emeraldPulse.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .border(1.dp, ext.borderSubtle, CircleShape)
-                            .clickable(onClick = onOpenCommandSearch)
-                            .testTag("topbar_command_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.AutoAwesome,
-                            contentDescription = stringResource(R.string.cd_ai_command),
-                            tint = ext.cyanPulse,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .border(1.dp, ext.borderSubtle, CircleShape)
-                            .clickable(onClick = onOpenProfileSettings)
-                            .testTag("topbar_profile_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = userInitials,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    Icon(Icons.Outlined.Add, contentDescription = "Create or mount", tint = ext.emeraldPulse, modifier = Modifier.size(18.dp))
                 }
             }
-            HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
+            IconButton(
+                onClick = onOpenTimeline,
+                modifier = Modifier.testTag("topbar_timeline_button"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .border(1.dp, ext.borderSubtle, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Notifications, contentDescription = "Timeline", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                }
+            }
+            IconButton(
+                onClick = onOpenProfileSettings,
+                modifier = Modifier.testTag("topbar_profile_button"),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            Brush.linearGradient(listOf(ext.emeraldPulse.copy(alpha = 0.85f), ext.cyanPulse.copy(alpha = 0.85f))),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = userInitials,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color(0xFF042016),
+                    )
+                }
+            }
         }
     }
 }
@@ -252,67 +316,387 @@ fun OrbynTopBar(
 fun OrbynBottomNavBar(
     currentTab: OrbynTab,
     onSelectTab: (OrbynTab) -> Unit,
+    onOpenConsole: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ext = OrbynThemeTokens.colors
-    Surface(
-        color = ext.navSurface,
-        modifier = modifier.fillMaxWidth(),
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        Column(modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)) {
-            HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = ext.navSurface,
+            border = BorderStroke(1.dp, ext.borderSubtle),
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(66.dp),
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OrbynTab.entries.forEach { tab ->
-                    val selected = tab == currentTab
-                    val icon = when (tab) {
-                        OrbynTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
-                        OrbynTab.EXPLORE -> if (selected) Icons.Rounded.FolderOpen else Icons.Outlined.FolderOpen
-                        OrbynTab.SPACES -> if (selected) Icons.Rounded.Workspaces else Icons.Outlined.Workspaces
-                        OrbynTab.GRAPH -> if (selected) Icons.Rounded.Hub else Icons.Outlined.Hub
-                        OrbynTab.ACTIVITY -> if (selected) Icons.Rounded.History else Icons.Outlined.History
-                    }
-                    val tint = if (selected) MaterialTheme.colorScheme.primary else ext.mutedSlate
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelectTab(tab) }
-                            .padding(vertical = 4.dp)
-                            .testTag("nav_${tab.route}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                NavItemCompact(
+                    label = "Home",
+                    selected = currentTab == OrbynTab.HOME,
+                    selectedIcon = Icons.Rounded.Home,
+                    icon = Icons.Outlined.Home,
+                    onClick = { onSelectTab(OrbynTab.HOME) },
+                    testTag = "nav_home",
+                )
+                NavItemCompact(
+                    label = "Files",
+                    selected = currentTab == OrbynTab.FILES,
+                    selectedIcon = Icons.Rounded.Folder,
+                    icon = Icons.Outlined.Folder,
+                    onClick = { onSelectTab(OrbynTab.FILES) },
+                    testTag = "nav_files",
+                )
+                // Spacer for glowing center Console orb
+                Spacer(modifier = Modifier.width(64.dp))
+                NavItemCompact(
+                    label = "Graph",
+                    selected = currentTab == OrbynTab.GRAPH,
+                    selectedIcon = Icons.Rounded.Hub,
+                    icon = Icons.Outlined.Hub,
+                    onClick = { onSelectTab(OrbynTab.GRAPH) },
+                    testTag = "nav_graph",
+                )
+                NavItemCompact(
+                    label = "Volumes",
+                    selected = currentTab == OrbynTab.VOLUMES,
+                    selectedIcon = Icons.Rounded.Storage,
+                    icon = Icons.Outlined.Storage,
+                    onClick = { onSelectTab(OrbynTab.VOLUMES) },
+                    testTag = "nav_volumes",
+                )
+            }
+        }
+
+        // Center glowing Console Orb (inspired by attached Orbyn & AgentOS shots)
+        Surface(
+            onClick = onOpenConsole,
+            shape = CircleShape,
+            color = Color.Transparent,
+            modifier = Modifier
+                .offset(y = (-14).dp)
+                .size(58.dp)
+                .testTag("nav_console_orb"),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(ext.emeraldPulse, ext.cyanPulse, ext.electricViolet),
+                        ),
+                        CircleShape,
+                    )
+                    .border(2.dp, MaterialTheme.colorScheme.background, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Terminal,
+                    contentDescription = "Open storage command console",
+                    tint = Color(0xFF031911),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NavItemCompact(
+    label: String,
+    selected: Boolean,
+    selectedIcon: ImageVector,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    testTag: String,
+) {
+    val ext = OrbynThemeTokens.colors
+    val tint = if (selected) ext.emeraldPulse else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = if (selected) selectedIcon else icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun OrbynNavigationRail(
+    currentRoute: String,
+    onNavigate: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ext = OrbynThemeTokens.colors
+    val items = listOf(
+        Triple("home", "Home", Icons.Rounded.Home),
+        Triple("files", "Files", Icons.Rounded.Folder),
+        Triple("spaces", "Spaces", Icons.Rounded.Workspaces),
+        Triple("graph", "Graph", Icons.Rounded.Hub),
+        Triple("volumes", "Volumes", Icons.Rounded.Storage),
+        Triple("search", "Search", Icons.Outlined.Search),
+        Triple("timeline", "Timeline", Icons.Outlined.History),
+        Triple("console", "Console", Icons.Rounded.Terminal),
+    )
+
+    Surface(
+        color = ext.navSurface,
+        border = BorderStroke(1.dp, ext.borderSubtle),
+        modifier = modifier
+            .width(210.dp)
+            .fillMaxSize(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                OrbynBrandOrb(size = 32.dp)
+                Text(
+                    "Orbyn",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+
+            items.forEach { (route, label, icon) ->
+                val selected = currentRoute == route
+                Surface(
+                    onClick = { onNavigate(route) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) ext.emeraldPulse.copy(alpha = 0.16f) else Color.Transparent,
+                    border = if (selected) BorderStroke(1.dp, ext.emeraldPulse.copy(alpha = 0.4f)) else null,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(
-                                    if (selected) ext.electricViolet.copy(alpha = 0.22f) else Color.Transparent
-                                )
-                                .padding(horizontal = 14.dp, vertical = 3.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = stringResource(tab.labelRes),
-                                tint = tint,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        Icon(
+                            icon,
+                            contentDescription = label,
+                            tint = if (selected) ext.emeraldPulse else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
                         Text(
-                            text = stringResource(tab.labelRes),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = tint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) ext.emeraldPulse else MaterialTheme.colorScheme.onSurface,
                         )
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+            HorizontalDivider(color = ext.borderSubtle)
+            Surface(
+                onClick = onOpenSettings,
+                shape = RoundedCornerShape(14.dp),
+                color = Color.Transparent,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Text("Settings", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
+            Text(
+                "Your storage.\nConnected.",
+                style = MonoSmallStyle.copy(fontSize = 11.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+/** Semi-circular Canvas gauge inspired by AgentOS dashboard cards. */
+@Composable
+fun ArcGaugeCard(
+    title: String,
+    primaryValue: String,
+    subtitle: String,
+    progress: Float,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ext = OrbynThemeTokens.colors
+    val clamped = progress.coerceIn(0f, 1f)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = ext.glassSurface,
+        border = BorderStroke(1.dp, ext.borderSubtle),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = 7.dp.toPx()
+                    val diameter = (size.width - stroke).coerceAtMost(size.height * 1.9f)
+                    val topLeft = Offset((size.width - diameter) / 2f, size.height - diameter / 2f - stroke / 2f)
+                    val arcSize = Size(diameter, diameter)
+                    drawArc(
+                        color = ext.borderSubtle,
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    )
+                    drawArc(
+                        brush = Brush.horizontalGradient(listOf(accent.copy(alpha = 0.7f), accent)),
+                        startAngle = 180f,
+                        sweepAngle = 180f * clamped.coerceAtLeast(0.03f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    )
+                }
+                Text(
+                    text = primaryValue,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+            Text(
+                text = subtitle,
+                style = MonoSmallStyle.copy(fontSize = 9.5.sp),
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/** Glowing dot-matrix bar chart showing real indexed category counts (inspired by Images 1 & 3). */
+@Composable
+fun DotMatrixDistributionChart(
+    distribution: List<Pair<String, Int>>,
+    modifier: Modifier = Modifier,
+) {
+    val ext = OrbynThemeTokens.colors
+    val maxCount = (distribution.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
+    val palette = listOf(
+        ext.emeraldPulse,
+        ext.cyanPulse,
+        ext.electricViolet,
+        ext.amberWarning,
+        ext.cobaltBlue,
+        ext.dangerRed,
+        ext.emeraldPulse,
+    )
+
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp),
+        ) {
+            if (distribution.isEmpty()) return@Canvas
+            val cols = distribution.size
+            val rows = 8
+            val colWidth = size.width / cols
+            val rowStep = size.height / rows
+            val dotRadius = (rowStep * 0.28f).coerceAtMost(colWidth * 0.16f)
+
+            distribution.forEachIndexed { cIdx, (_, count) ->
+                val filledRows = if (count <= 0) 0 else ceil((count.toFloat() / maxCount) * rows).toInt().coerceIn(1, rows)
+                val color = palette[cIdx % palette.size]
+                val centerX = colWidth * cIdx + colWidth / 2f
+                for (r in 0 until rows) {
+                    val rowFromBottom = r
+                    val y = size.height - (rowFromBottom + 0.5f) * rowStep
+                    val isLit = rowFromBottom < filledRows
+                    drawRoundRect(
+                        color = if (isLit) color else ext.borderSubtle.copy(alpha = 0.45f),
+                        topLeft = Offset(centerX - dotRadius * 1.4f, y - dotRadius * 0.85f),
+                        size = Size(dotRadius * 2.8f, dotRadius * 1.7f),
+                        cornerRadius = CornerRadius(dotRadius, dotRadius),
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceAround,
+        ) {
+            distribution.forEachIndexed { idx, (label, count) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = count.toString(),
+                        style = MonoSmallStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                        color = palette[idx % palette.size],
+                    )
+                    Text(
+                        text = label,
+                        style = MonoSmallStyle.copy(fontSize = 9.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -320,63 +704,70 @@ fun OrbynBottomNavBar(
 }
 
 @Composable
+fun fileTypeVisuals(item: OrbynItem): Pair<ImageVector, Color> {
+    val ext = OrbynThemeTokens.colors
+    return when {
+        item.isFolder -> Icons.Rounded.Folder to ext.amberWarning
+        item.extension.equals("APK", ignoreCase = true) -> Icons.Outlined.Android to ext.emeraldPulse
+        item.previewKind == PreviewKind.PDF -> Icons.Outlined.PictureAsPdf to ext.dangerRed
+        item.previewKind == PreviewKind.IMAGE -> Icons.Outlined.Image to ext.emeraldPulse
+        item.previewKind == PreviewKind.VIDEO -> Icons.Outlined.VideoFile to ext.electricViolet
+        item.previewKind == PreviewKind.AUDIO -> Icons.Outlined.AudioFile to ext.cyanPulse
+        item.previewKind == PreviewKind.ARCHIVE -> Icons.Outlined.Archive to ext.amberWarning
+        item.previewKind == PreviewKind.CODE -> Icons.Outlined.Code to ext.cobaltBlue
+        else -> Icons.AutoMirrored.Rounded.InsertDriveFile to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+}
+
+@Composable
 fun OrbynFileRow(
     item: OrbynItem,
-    subtitle: String,
-    selectMode: Boolean = false,
-    selected: Boolean = false,
     onClick: () -> Unit,
-    onMoreClick: (() -> Unit)? = null,
+    onMoreClick: () -> Unit,
+    isSelected: Boolean = false,
+    showCheckbox: Boolean = false,
+    onToggleCheck: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val ext = OrbynThemeTokens.colors
-    val (icon, tint) = itemVisualStyle(item)
-    val containerColor = if (item.isFolder) {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    } else {
-        MaterialTheme.colorScheme.surfaceContainer
-    }
-    val borderColor = if (selected) ext.electricViolet else ext.borderSubtle
+    val (icon, tint) = fileTypeVisuals(item)
 
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("item_row_${item.name}"),
+        onClick = { if (showCheckbox && onToggleCheck != null) onToggleCheck() else onClick() },
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) ext.emeraldPulse.copy(alpha = 0.14f) else ext.glassSurface,
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) ext.emeraldPulse.copy(alpha = 0.55f) else ext.borderSubtle,
+        ),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = if (onMoreClick != null) 2.dp else 12.dp),
+                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (selectMode) {
-                Checkbox(
-                    checked = selected,
-                    onCheckedChange = { onClick() },
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = ext.electricViolet,
-                        uncheckedColor = ext.mutedSlate,
-                    ),
+            if (showCheckbox) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                    tint = if (isSelected) ext.emeraldPulse else ext.borderStrong,
+                    modifier = Modifier.size(24.dp),
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(tint.copy(alpha = 0.14f)),
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(tint.copy(alpha = 0.14f))
+                    .border(1.dp, tint.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
             }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = item.name,
                     style = MaterialTheme.typography.labelLarge,
@@ -384,32 +775,80 @@ fun OrbynFileRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = subtitle,
-                    style = MonoSmallStyle,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (item.isBookmarked) {
-                Icon(
-                    imageVector = Icons.Rounded.Star,
-                    contentDescription = "Bookmarked",
-                    tint = ext.cyanPulse,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            if (onMoreClick != null) {
-                IconButton(onClick = onMoreClick) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Options for ${item.name}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "${item.sizeLabel} · ${item.modifiedLabel}",
+                        style = MonoSmallStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    if (!item.isWritable) {
+                        Text(
+                            text = "RO",
+                            style = MonoSmallStyle.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                            color = ext.amberWarning,
+                        )
+                    }
+                    if (item.isBookmarked) {
+                        Icon(Icons.Outlined.Bookmark, contentDescription = "Bookmarked", tint = ext.emeraldPulse, modifier = Modifier.size(12.dp))
+                    }
                 }
             }
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.testTag("file_more_${item.name.take(12)}"),
+            ) {
+                Icon(
+                    Icons.Outlined.MoreVert,
+                    contentDescription = "More options",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreateActionBottomSheet(
+    activeVolumeLabel: String,
+    isWritable: Boolean,
+    onDismiss: () -> Unit,
+    onNewFolder: () -> Unit,
+    onNewTextFile: () -> Unit,
+    onImportFiles: () -> Unit,
+    onMountSafFolder: () -> Unit,
+    onOpenConsole: () -> Unit,
+) {
+    val ext = OrbynThemeTokens.colors
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Create or Connect", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                "Target: $activeVolumeLabel (${if (isWritable) "Read/Write" else "Read-only — files import to Vault"})",
+                style = MonoSmallStyle,
+                color = if (isWritable) ext.emeraldPulse else ext.amberWarning,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            SheetActionRow(Icons.Outlined.CreateNewFolder, "New folder", ext.amberWarning, enabled = isWritable, onClick = onNewFolder)
+            SheetActionRow(Icons.Outlined.NoteAdd, "New text / code file", ext.cobaltBlue, enabled = isWritable, onClick = onNewTextFile)
+            SheetActionRow(Icons.Outlined.UploadFile, "Import files from device", ext.emeraldPulse, onClick = onImportFiles)
+            SheetActionRow(Icons.Outlined.FolderOpen, "Mount SD Card / SAF folder", ext.cyanPulse, onClick = onMountSafFolder)
+            SheetActionRow(Icons.Outlined.Terminal, "Open storage command console", ext.electricViolet, onClick = onOpenConsole)
         }
     }
 }
@@ -420,6 +859,7 @@ fun FileContextBottomSheet(
     item: OrbynItem,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
+    onCut: () -> Unit,
     onMove: () -> Unit,
     onRename: () -> Unit,
     onShare: () -> Unit,
@@ -429,255 +869,176 @@ fun FileContextBottomSheet(
     onDelete: () -> Unit,
 ) {
     val ext = OrbynThemeTokens.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isZip = item.extension.equals("ZIP", ignoreCase = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${item.sizeLabel} · ${if (item.isFolder) "Folder" else item.mimeType}",
-                        style = MonoSmallStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cd_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                SheetActionTile("Copy", Icons.Outlined.ContentCopy, MaterialTheme.colorScheme.onSurface, onCopy, Modifier.weight(1f))
-                SheetActionTile("Move", Icons.Outlined.DriveFileMove, MaterialTheme.colorScheme.onSurface, onMove, Modifier.weight(1f))
-                SheetActionTile("Rename", Icons.Outlined.Edit, MaterialTheme.colorScheme.onSurface, onRename, Modifier.weight(1f))
-                SheetActionTile("Share", Icons.Outlined.Share, MaterialTheme.colorScheme.onSurface, onShare, Modifier.weight(1f))
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                SheetActionTile("Add Space", Icons.Outlined.Workspaces, ext.electricViolet, onAddSpace, Modifier.weight(1f))
-                SheetActionTile(
-                    if (item.extension.equals("ZIP", ignoreCase = true)) "Extract" else "Zip",
-                    Icons.Outlined.Archive,
-                    ext.cyanPulse,
-                    onArchiveOrExtract,
-                    Modifier.weight(1f),
-                )
-                SheetActionTile("Properties", Icons.Outlined.Info, ext.cobaltBlue, onProperties, Modifier.weight(1f))
-                SheetActionTile("Delete", Icons.Outlined.Delete, MaterialTheme.colorScheme.error, onDelete, Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun SheetActionTile(
-    label: String,
-    icon: ImageVector,
-    tint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CreateActionBottomSheet(
-    onDismiss: () -> Unit,
-    onNewFolder: () -> Unit,
-    onNewTextFile: () -> Unit,
-    onImportFiles: () -> Unit,
-    onMountSafFolder: () -> Unit,
-) {
-    val ext = OrbynThemeTokens.colors
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("Add to workspace", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-            CreateChoiceRow("New folder", "Create directory on device storage", Icons.Outlined.CreateNewFolder, ext.electricViolet, onNewFolder)
-            CreateChoiceRow("New text / code file", "Create editable .md, .txt, .kt, .json, or .sql", Icons.Outlined.NoteAdd, ext.cyanPulse, onNewTextFile)
-            CreateChoiceRow("Import files from device", "Copy selected files into this folder", Icons.Outlined.UploadFile, ext.cobaltBlue, onImportFiles)
-            CreateChoiceRow("Mount external folder (SAF)", "Browse SD card, Downloads, or Drive", Icons.Outlined.FolderOpen, ext.success, onMountSafFolder)
+            Text(item.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("${item.sourceLabel} · ${item.sizeLabel} · ${item.accessLabel}", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(modifier = Modifier.height(6.dp))
+            SheetActionRow(Icons.Outlined.ContentCopy, "Copy to clipboard (cross-volume)", ext.emeraldPulse, onClick = onCopy)
+            SheetActionRow(Icons.Outlined.ContentCut, "Cut / Move via clipboard", ext.cyanPulse, enabled = item.isWritable, onClick = onCut)
+            SheetActionRow(Icons.AutoMirrored.Outlined.DriveFileMove, "Move to folder…", ext.cobaltBlue, enabled = item.isWritable, onClick = onMove)
+            SheetActionRow(Icons.Outlined.DriveFileRenameOutline, "Rename", MaterialTheme.colorScheme.onSurface, enabled = item.isWritable, onClick = onRename)
+            SheetActionRow(Icons.Outlined.Share, "Share via Android", ext.emeraldPulse, enabled = !item.isFolder, onClick = onShare)
+            SheetActionRow(Icons.Outlined.Workspaces, "Link to Space", ext.electricViolet, onClick = onAddSpace)
+            SheetActionRow(
+                if (isZip) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                if (isZip) "Extract ZIP archive" else "Compress to .zip",
+                ext.amberWarning,
+                onClick = onArchiveOrExtract,
+            )
+            SheetActionRow(Icons.Outlined.Info, "Properties & SHA-256", MaterialTheme.colorScheme.onSurfaceVariant, onClick = onProperties)
+            HorizontalDivider(color = ext.borderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+            SheetActionRow(Icons.Outlined.DeleteOutline, "Delete permanently", ext.dangerRed, enabled = item.isWritable, onClick = onDelete)
         }
     }
 }
 
 @Composable
-private fun CreateChoiceRow(
-    title: String,
-    subtitle: String,
+private fun SheetActionRow(
     icon: ImageVector,
+    label: String,
     tint: Color,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val effectiveTint = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, OrbynThemeTokens.colors.borderSubtle),
+        enabled = enabled,
+        shape = RoundedCornerShape(12.dp),
+        color = Color.Transparent,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(tint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            }
-            Column {
-                Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Icon(icon, contentDescription = null, tint = effectiveTint, modifier = Modifier.size(21.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            )
         }
     }
 }
 
 @Composable
-fun CreateFolderDialog(
-    onDismiss: () -> Unit,
-    onCreate: (String) -> Unit,
-) {
+fun CreateFolderDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = { Text("Create folder", style = MaterialTheme.typography.titleLarge) },
+        title = { Text("New Folder") },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("Folder name") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("create_folder_input"),
+                modifier = Modifier.fillMaxWidth().testTag("folder_name_input"),
             )
         },
         confirmButton = {
             Button(
-                onClick = { if (name.isNotBlank()) onCreate(name) },
+                onClick = { if (name.isNotBlank()) onCreate(name.trim()) },
                 enabled = name.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = OrbynThemeTokens.colors.electricViolet),
-            ) { Text("Create", color = Color.White) }
+            ) { Text("Create") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
-fun CreateTextFileDialog(
-    onDismiss: () -> Unit,
-    onCreate: (name: String, content: String) -> Unit,
-) {
-    var name by remember { mutableStateOf("notes.md") }
+fun CreateTextFileDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("note.md") }
     var content by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = { Text("New text / code file", style = MaterialTheme.typography.titleLarge) },
+        title = { Text("New Text / Code File") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Filename (e.g. notes.md, Main.kt)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    label = { Text("Content") },
-                    minLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Filename") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = content, onValueChange = { content = it }, label = { Text("Initial content") }, minLines = 3, maxLines = 6, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            Button(onClick = { if (name.isNotBlank()) onCreate(name.trim(), content) }, enabled = name.isNotBlank()) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun CreateSpaceDialog(onDismiss: () -> Unit, onCreate: (String, List<String>, AccentKind) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var tags by remember { mutableStateOf("docs,notes") }
+    var accent by remember { mutableStateOf(AccentKind.EMERALD) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Space") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Space name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = tags, onValueChange = { tags = it }, label = { Text("Tags (comma separated)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AccentKind.entries.forEach { k ->
+                        val c = accentColorFor(k)
+                        Surface(
+                            onClick = { accent = k },
+                            shape = CircleShape,
+                            color = c.copy(alpha = if (accent == k) 0.35f else 0.14f),
+                            border = BorderStroke(if (accent == k) 2.dp else 1.dp, c),
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(k.name.take(3), style = MonoSmallStyle, color = c)
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { if (name.isNotBlank()) onCreate(name, content) },
+                onClick = {
+                    val parsed = tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    onCreate(name.trim(), parsed, accent)
+                },
                 enabled = name.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = OrbynThemeTokens.colors.electricViolet),
-            ) { Text("Save file", color = Color.White) }
+            ) { Text("Create") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 @Composable
-fun RenameItemDialog(
-    currentName: String,
-    onDismiss: () -> Unit,
-    onRename: (String) -> Unit,
-) {
+fun RenameItemDialog(currentName: String, onDismiss: () -> Unit, onRename: (String) -> Unit) {
     var name by remember(currentName) { mutableStateOf(currentName) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = { Text("Rename item", style = MaterialTheme.typography.titleLarge) },
+        title = { Text("Rename") },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("New name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, modifier = Modifier.fillMaxWidth())
         },
         confirmButton = {
-            Button(
-                onClick = { if (name.isNotBlank()) onRename(name) },
-                enabled = name.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = OrbynThemeTokens.colors.electricViolet),
-            ) { Text("Save", color = Color.White) }
+            Button(onClick = { onRename(name.trim()) }, enabled = name.isNotBlank() && name != currentName) { Text("Rename") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -686,25 +1047,23 @@ fun RenameItemDialog(
 @Composable
 fun MoveItemDialog(
     item: OrbynItem,
-    destinations: List<String>,
+    destinations: List<Pair<String, String>>,
     onDismiss: () -> Unit,
     onMove: (String) -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = { Text("Move ${item.name}", style = MaterialTheme.typography.titleMedium) },
+        title = { Text("Move '${item.name}'") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                destinations.forEach { path ->
+                destinations.forEach { (label, absPath) ->
                     Surface(
-                        onClick = { onMove(path) },
+                        onClick = { onMove(absPath) },
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, OrbynThemeTokens.colors.borderSubtle),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
@@ -712,14 +1071,18 @@ fun MoveItemDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(Icons.Outlined.Folder, contentDescription = null, tint = OrbynThemeTokens.colors.cobaltBlue)
-                            Text("Internal$path", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurface)
+                            Icon(Icons.Outlined.Folder, contentDescription = null, tint = OrbynThemeTokens.colors.emeraldPulse, modifier = Modifier.size(18.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(absPath, style = MonoSmallStyle.copy(fontSize = 10.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -732,110 +1095,33 @@ fun AssignToSpaceDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = { Text("Add to Space", style = MaterialTheme.typography.titleLarge) },
+        title = { Text("Link to Space") },
         text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Original stays at ${item.sourceLabel}.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                spaces.forEach { space ->
-                    val linked = item.id in space.linkedItemIds
-                    val color = accentColorFor(space.accentKind)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                spaces.forEach { sp ->
+                    val alreadyLinked = item.id in sp.linkedItemIds
                     Surface(
-                        onClick = { onSelectSpace(space.id) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, if (linked) color else OrbynThemeTokens.colors.borderSubtle),
+                        onClick = { onSelectSpace(sp.id); onDismiss() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(spaceIconFor(space.iconKey), contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(space.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-                                Text("${space.linkedItemIds.size} linked items", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(sp.name, style = MaterialTheme.typography.labelLarge)
+                            if (alreadyLinked) {
+                                Text("Linked", style = MonoSmallStyle, color = OrbynThemeTokens.colors.emeraldPulse)
                             }
-                            if (linked) Text("Linked", style = MonoSmallStyle, color = color)
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-    )
-}
-
-@Composable
-fun CreateSpaceDialog(
-    onDismiss: () -> Unit,
-    onCreate: (name: String, tags: String, accent: AccentKind) -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    var tags by remember { mutableStateOf("workspace, notes") }
-    var accent by remember { mutableStateOf(AccentKind.VIOLET) }
-    val ext = OrbynThemeTokens.colors
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = { Text("New Space", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Space name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = tags,
-                    onValueChange = { tags = it },
-                    label = { Text("Tags (comma separated)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        AccentKind.VIOLET to "Violet",
-                        AccentKind.COBALT to "Cobalt",
-                        AccentKind.CYAN to "Cyan",
-                    ).forEach { (kind, label) ->
-                        val color = accentColorFor(kind)
-                        val active = accent == kind
-                        Surface(
-                            onClick = { accent = kind },
-                            shape = CircleShape,
-                            color = if (active) color.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, if (active) color else ext.borderSubtle),
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (active) color else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { if (name.isNotBlank()) onCreate(name, tags, accent) },
-                enabled = name.isNotBlank(),
-                colors = ButtonDefaults.buttonColors(containerColor = ext.electricViolet),
-            ) { Text("Create Space", color = Color.White) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }
 
@@ -845,65 +1131,54 @@ fun ItemPropertiesDialog(
     sha256: String,
     onDismiss: () -> Unit,
 ) {
+    val ext = OrbynThemeTokens.colors
+    val json = remember(item, sha256) {
+        """{
+  "name": "${item.name}",
+  "volume": "${item.sourceLabel}",
+  "kind": "${item.volumeKind.name}",
+  "size": "${item.sizeLabel} (${item.sizeBytes} B)",
+  "mime": "${item.mimeType}",
+  "permissions": "${item.accessLabel}",
+  "modified": "${item.modifiedDateFull}",
+  "path": "${item.fullPath}",
+  "sha256": "$sha256"
+}"""
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = { Text(item.name, style = MaterialTheme.typography.titleMedium) },
+        title = { Text("Inspector JSON") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetadataLine("Source", item.sourceLabel)
-                MetadataLine("Path", item.parentPath)
-                MetadataLine("Size", if (item.isFolder) item.sizeLabel else "${item.sizeLabel} (${item.sizeBytes} B)")
-                MetadataLine("Type", if (item.isFolder) "Directory" else item.mimeType)
-                MetadataLine("Modified", item.modifiedDateFull)
-                MetadataLine("Access", item.accessLabel, valueColor = OrbynThemeTokens.colors.success)
-                if (!item.isFolder) {
-                    HorizontalDivider(thickness = 1.dp, color = OrbynThemeTokens.colors.borderSubtle)
-                    Text("SHA-256", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(sha256, style = MonoSmallStyle, color = OrbynThemeTokens.colors.cyanPulse)
-                }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, ext.borderSubtle),
+            ) {
+                Text(
+                    text = json,
+                    style = MonoSmallStyle.copy(fontSize = 11.sp, lineHeight = 16.sp),
+                    color = ext.emeraldPulse,
+                    modifier = Modifier
+                        .padding(12.dp)
+                        .horizontalScroll(rememberScrollState()),
+                )
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { Button(onClick = onDismiss) { Text("Done") } },
     )
-}
-
-@Composable
-fun MetadataLine(
-    label: String,
-    value: String,
-    valueColor: Color = MaterialTheme.colorScheme.onSurface,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.width(12.dp))
-        Text(
-            text = value,
-            style = MonoSmallStyle,
-            color = valueColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
 }
 
 @Composable
 fun ProfileSettingsDialog(
     userName: String,
     isDarkTheme: Boolean,
+    hasAllFilesAccess: Boolean,
     storage: StorageBreakdown,
     indexedCount: Int,
     safFolders: List<MountedSafFolder>,
     onUpdateUserName: (String) -> Unit,
     onToggleTheme: () -> Unit,
+    onGrantAllFilesAccess: () -> Unit,
     onMountSafFolder: () -> Unit,
     onUnmountSafFolder: (MountedSafFolder) -> Unit,
     onReindexNow: () -> Unit,
@@ -911,31 +1186,9 @@ fun ProfileSettingsDialog(
 ) {
     val ext = OrbynThemeTokens.colors
     var nameDraft by remember(userName) { mutableStateOf(userName) }
-    val initials = userName.trim().split(" ").mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("").ifBlank { "OR" }
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(ext.electricViolet),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(initials, style = MaterialTheme.typography.labelLarge, color = Color.White)
-                }
-                Column {
-                    Text("Workspace Settings", style = MaterialTheme.typography.titleMedium)
-                    Text("SQLite + Scoped SAF · Real I/O", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
+        title = { Text("ORBYN Settings") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -948,107 +1201,80 @@ fun ProfileSettingsDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, ext.borderSubtle),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkTheme) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
-                                contentDescription = null,
-                                tint = ext.cyanPulse,
-                            )
-                            Column {
-                                Text("Dark theme", style = MaterialTheme.typography.labelLarge)
-                                Text(
-                                    if (isDarkTheme) "Midnight navy active" else "Light theme active",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Switch(checked = isDarkTheme, onCheckedChange = { onToggleTheme() })
-                    }
+                if (nameDraft.trim() != userName && nameDraft.isNotBlank()) {
+                    TextButton(onClick = { onUpdateUserName(nameDraft.trim()) }) { Text("Save name") }
                 }
 
-                MetadataLine("Indexed files", "$indexedCount")
-                MetadataLine(
-                    "Device storage",
-                    String.format(Locale.US, "%.1f / %.1f GB", storage.deviceUsedGb, storage.deviceTotalGb),
-                )
-
-                HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Mounted SAF folders", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = onMountSafFolder) { Text("+ Mount", color = ext.cyanPulse) }
-                }
-                if (safFolders.isEmpty()) {
-                    Text(
-                        "No external folders mounted yet.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.DarkMode, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("Obsidian dark mode", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Switch(
+                        checked = isDarkTheme,
+                        onCheckedChange = { onToggleTheme() },
+                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFF031911), checkedTrackColor = ext.emeraldPulse),
                     )
-                } else {
-                    safFolders.forEach { mount ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(mount.displayName, style = MonoSmallStyle, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            TextButton(onClick = { onUnmountSafFolder(mount) }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, if (hasAllFilesAccess) ext.emeraldPulse.copy(alpha = 0.45f) else ext.amberWarning.copy(alpha = 0.5f)),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            if (hasAllFilesAccess) "All Files Access: ACTIVE" else "All Files Access: NEEDED",
+                            style = MonoSmallStyle.copy(fontWeight = FontWeight.Bold),
+                            color = if (hasAllFilesAccess) ext.emeraldPulse else ext.amberWarning,
+                        )
+                        Text("Indexed $indexedCount files · ${storage.usedPercent}% internal used", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!hasAllFilesAccess) {
+                            Button(
+                                onClick = onGrantAllFilesAccess,
+                                colors = ButtonDefaults.buttonColors(containerColor = ext.amberWarning, contentColor = Color(0xFF1A1000)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Grant Full Storage Access") }
                         }
                     }
                 }
 
-                Surface(
-                    onClick = onReindexNow,
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, ext.borderSubtle),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                Text("Mounted SAF Folders (${safFolders.size})", style = MaterialTheme.typography.labelLarge)
+                safFolders.forEach { sf ->
                     Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = null, tint = ext.cyanPulse, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Re-index storage now", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                        Text(sf.displayName, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = { onUnmountSafFolder(sf) }) {
+                            Icon(Icons.Outlined.LinkOff, contentDescription = "Unmount ${sf.displayName}", tint = ext.dangerRed, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onMountSafFolder,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Mount SAF") }
+                    Button(
+                        onClick = onReindexNow,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(" Re-index")
                     }
                 }
             }
         },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (nameDraft.isNotBlank() && nameDraft.trim() != userName) {
-                        onUpdateUserName(nameDraft)
-                    }
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = ext.electricViolet),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
-            ) {
-                Text("Save", color = Color.White)
-            }
-        },
+        confirmButton = { Button(onClick = onDismiss) { Text("Done") } },
     )
 }

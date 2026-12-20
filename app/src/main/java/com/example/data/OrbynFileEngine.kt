@@ -1,12 +1,17 @@
 package com.example.data
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -23,41 +28,74 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 /**
- * Real filesystem, Storage Access Framework (SAF), ZIP archive,
- * SHA-256 checksum/duplicate scanner, and FileProvider engine for ORBYN.
+ * Full-device Android filesystem engine supporting:
+ * - Real Device Internal Storage (/storage/emulated/0) when granted
+ * - Real Removable SD Cards & USB OTG drives via StorageManager + reflection fallback
+ * - App-Private Vault (always R/W without permissions)
+ * - Read-only OS System inspection (/system) where readable on non-rooted phones
+ * - Persistable Storage Access Framework (SAF) mounted trees (including SD cards)
+ * - Real ZIP compress/extract (Zip-Slip protected), SHA-256, duplicate scan & FileProvider URIs
  */
 class OrbynFileEngine(private val context: Context) {
 
-    val rootDir: File = File(context.filesDir, "orbyn_storage").apply {
+    val vaultRoot: File = File(context.filesDir, "orbyn_storage").apply {
         if (!exists()) mkdirs()
     }
 
     private val authority: String = "${context.packageName}.fileprovider"
 
+    fun checkPermissionStatus(): StoragePermissionStatus {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            StoragePermissionStatus(
+                hasAllFilesAccess = Environment.isExternalStorageManager(),
+                needsLegacyRuntimePermission = false,
+                sdkInt = Build.VERSION.SDK_INT,
+            )
+        } else {
+            val readOk = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.READ_EXTERNAL_STORAGE,
+            ) == PackageManager.PERMISSION_GRANTED
+            val writeOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+                ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                ) == PackageManager.PERMISSION_GRANTED
+            StoragePermissionStatus(
+                hasAllFilesAccess = readOk && writeOk,
+                needsLegacyRuntimePermission = !(readOk && writeOk),
+                sdkInt = Build.VERSION.SDK_INT,
+            )
+        }
+    }
+
     fun ensureDefaultDirectories() {
         val dirs = listOf("Documents", "Downloads", "Projects", "Images", "Audio", "Archives")
-        val wasEmpty = rootDir.listFiles().isNullOrEmpty()
+        val wasEmpty = vaultRoot.listFiles().isNullOrEmpty()
         dirs.forEach { name ->
-            val f = File(rootDir, name)
+            val f = File(vaultRoot, name)
             if (!f.exists()) f.mkdirs()
         }
         if (wasEmpty) {
-            val readme = File(rootDir, "Documents/ORBYN_Guide.md")
+            val readme = File(vaultRoot, "Documents/ORBYN_Guide.md")
             if (!readme.exists()) {
                 readme.writeText(
-                    """# ORBYN Local Workspace
+                    """# ORBYN Storage OS
 
-This is a real file stored on your device inside:
-${readme.absolutePath}
+Real Android multi-volume file manager & workspace engine.
 
-What works on real files:
-- Create folders and create/edit text & code files
-- Import any file, photo, PDF, or audio from your device
-- Mount real external folders via Storage Access Framework (SD Card, Downloads, Drive)
-- Copy, move, rename, delete, zip compress, and zip extract
-- Inspect real PDFs, images, audio playback, code/text, video metadata, and SHA-256 checksums
-- Scan for real byte-identical duplicate files using SHA-256
-- Share or open with any installed Android app via FileProvider
+Supported real volumes:
+- Internal Storage (/storage/emulated/0) — direct read/write once All Files Access is granted
+- Removable SD Card & USB OTG — auto-detected via Android StorageManager (or mounted via SAF)
+- App-Private Vault — always writable offline with zero permissions
+- System Inspector (/system) — read-only browsing where OS security allows
+- SAF Mounted Trees — persistable folder access across any document provider
+
+Try opening the center Console orb and typing:
+  volumes
+  ls
+  du
+  mkdir Demo
+  touch notes.md Hello from ORBYN
+  dup
 """.trimIndent(),
                     Charsets.UTF_8,
                 )
@@ -65,25 +103,180 @@ What works on real files:
         }
     }
 
-    /** Safely resolves a relative ORBYN path inside rootDir, blocking path traversal. */
-    fun resolveLocalFile(relativePath: String): File {
-        val clean = relativePath.trimStart('/')
-        val candidate = if (clean.isEmpty()) rootDir else File(rootDir, clean)
-        val rootCanonical = rootDir.canonicalFile
-        val targetCanonical = candidate.canonicalFile
-        require(
-            targetCanonical == rootCanonical ||
-                targetCanonical.path.startsWith(rootCanonical.path + File.separator),
-        ) { "Invalid path outside storage root" }
-        return targetCanonical
+    /** Detects all real available storage volumes on this device right now. */
+    fun detectVolumes(safFolders: List<MountedSafFolder>): List<StorageVolumeInfo> {
+        val perms = checkPermissionStatus()
+        val volumes = mutableListOf<StorageVolumeInfo>()
+        val seenPaths = mutableSetOf<String>()
+
+        // 1. Primary Internal Shared Storage (/storage/emulated/0)
+        val primaryDir = Environment.getExternalStorageDirectory()
+        val primaryPath = runCatching { primaryDir.canonicalPath }.getOrDefault(primaryDir.absolutePath)
+        seenPaths.add(primaryPath)
+        val primaryStat = safeStat(primaryPath)
+        val primaryCanWrite = perms.hasAllFilesAccess && runCatching { primaryDir.canRead() }.getOrDefault(false)
+        volumes.add(
+            StorageVolumeInfo(
+                id = "vol_internal",
+                label = "Internal Storage",
+                kind = StorageVolumeKind.INTERNAL,
+                rootPath = primaryPath,
+                totalBytes = primaryStat.first,
+                freeBytes = primaryStat.second,
+                isWritable = primaryCanWrite,
+                isRemovable = false,
+                isMounted = Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED,
+                needsPermission = !perms.hasAllFilesAccess,
+                description = if (perms.hasAllFilesAccess) "Direct R/W · $primaryPath" else "Grant All Files Access to browse & modify",
+            ),
+        )
+
+        // 2. Removable SD Cards & USB OTG via StorageManager
+        val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+        sm?.storageVolumes?.forEachIndexed { idx, sv ->
+            if (sv.isPrimary) return@forEachIndexed
+            val mounted = sv.state == Environment.MEDIA_MOUNTED || sv.state == Environment.MEDIA_MOUNTED_READ_ONLY
+            if (!mounted) return@forEachIndexed
+
+            val dir: File? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                sv.directory
+            } else {
+                // Best-effort extraction from getExternalFilesDirs on API 26-29
+                extractLegacyRootForVolume(sv.uuid)
+            }
+            val resolvedPath = dir?.let { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
+                ?: return@forEachIndexed
+            if (!seenPaths.add(resolvedPath)) return@forEachIndexed
+
+            val stat = safeStat(resolvedPath)
+            val rawLabel = sv.getDescription(context)?.takeIf { it.isNotBlank() } ?: "SD Card ${idx}"
+            val isUsb = rawLabel.contains("usb", ignoreCase = true) || rawLabel.contains("otg", ignoreCase = true)
+            val directWritable = perms.hasAllFilesAccess && sv.state == Environment.MEDIA_MOUNTED && dir.canWrite()
+            val readable = dir.canRead()
+
+            volumes.add(
+                StorageVolumeInfo(
+                    id = "vol_ext_${sv.uuid ?: idx}",
+                    label = rawLabel,
+                    kind = if (isUsb) StorageVolumeKind.USB else StorageVolumeKind.SD_CARD,
+                    rootPath = resolvedPath,
+                    totalBytes = stat.first,
+                    freeBytes = stat.second,
+                    isWritable = directWritable,
+                    isRemovable = sv.isRemovable,
+                    isMounted = true,
+                    needsPermission = !perms.hasAllFilesAccess && !readable,
+                    description = when {
+                        directWritable -> "Direct R/W · $resolvedPath"
+                        readable -> "Read-only · Mount via SAF to write"
+                        else -> "Grant All Files Access or mount via SAF"
+                    },
+                ),
+            )
+        }
+
+        // Also check context.getExternalFilesDirs(null) in case OEM hides a removable card from sv.directory
+        context.getExternalFilesDirs(null)?.forEachIndexed { idx, appExtDir ->
+            if (appExtDir == null) return@forEachIndexed
+            val marker = "${File.separator}Android${File.separator}data"
+            val rootPath = appExtDir.absolutePath.substringBefore(marker)
+            if (rootPath.isBlank() || rootPath == appExtDir.absolutePath) return@forEachIndexed
+            val canonical = runCatching { File(rootPath).canonicalPath }.getOrDefault(rootPath)
+            if (!seenPaths.add(canonical)) return@forEachIndexed
+            val rootFile = File(canonical)
+            if (!rootFile.exists()) return@forEachIndexed
+            val stat = safeStat(canonical)
+            val directWritable = perms.hasAllFilesAccess && rootFile.canWrite()
+            volumes.add(
+                StorageVolumeInfo(
+                    id = "vol_ext_dir_$idx",
+                    label = "External SD #$idx",
+                    kind = StorageVolumeKind.SD_CARD,
+                    rootPath = canonical,
+                    totalBytes = stat.first,
+                    freeBytes = stat.second,
+                    isWritable = directWritable,
+                    isRemovable = true,
+                    isMounted = true,
+                    needsPermission = !perms.hasAllFilesAccess && !rootFile.canRead(),
+                    description = if (directWritable) "Direct R/W · $canonical" else "Mount via SAF or grant All Files Access",
+                ),
+            )
+        }
+
+        // 3. App-Private Vault (always available, always R/W)
+        val vaultStat = safeStat(vaultRoot.absolutePath)
+        volumes.add(
+            StorageVolumeInfo(
+                id = "vol_vault",
+                label = "ORBYN Vault",
+                kind = StorageVolumeKind.VAULT,
+                rootPath = vaultRoot.canonicalPath,
+                totalBytes = vaultStat.first,
+                freeBytes = vaultStat.second,
+                isWritable = true,
+                isRemovable = false,
+                isMounted = true,
+                needsPermission = false,
+                description = "App-private encrypted sandbox · Always R/W",
+            ),
+        )
+
+        // 4. Mounted SAF Folders (SD Cards, USB, Downloads, Drive, OEM folders)
+        safFolders.forEach { saf ->
+            volumes.add(
+                StorageVolumeInfo(
+                    id = "vol_saf_${saf.uriString.hashCode()}",
+                    label = saf.displayName,
+                    kind = StorageVolumeKind.SAF,
+                    rootPath = saf.uriString,
+                    totalBytes = 0L,
+                    freeBytes = 0L,
+                    isWritable = true,
+                    isRemovable = false,
+                    isMounted = true,
+                    needsPermission = false,
+                    safTreeUriString = saf.uriString,
+                    description = "Persistable SAF tree · Read/Write",
+                ),
+            )
+        }
+
+        // 5. Read-only System Inspector (/system)
+        val sysDir = File("/system")
+        if (sysDir.exists() && sysDir.canRead()) {
+            val sysStat = safeStat("/system")
+            volumes.add(
+                StorageVolumeInfo(
+                    id = "vol_system",
+                    label = "System (RO)",
+                    kind = StorageVolumeKind.SYSTEM_RO,
+                    rootPath = sysDir.canonicalPath,
+                    totalBytes = sysStat.first,
+                    freeBytes = sysStat.second,
+                    isWritable = false,
+                    isRemovable = false,
+                    isMounted = true,
+                    needsPermission = false,
+                    description = "Android OS partition · Read-only on non-rooted devices",
+                ),
+            )
+        }
+
+        return volumes
     }
 
-    fun relativePathOf(file: File): String {
-        val rootCanonical = rootDir.canonicalPath
-        val fileCanonical = file.canonicalPath
-        if (fileCanonical == rootCanonical) return "/"
-        return "/" + fileCanonical.removePrefix(rootCanonical).trimStart(File.separatorChar)
-            .replace(File.separatorChar, '/')
+    private fun extractLegacyRootForVolume(uuid: String?): File? {
+        if (uuid.isNullOrBlank()) return null
+        val candidate = File("/storage/$uuid")
+        return if (candidate.exists()) candidate else null
+    }
+
+    private fun safeStat(path: String): Pair<Long, Long> {
+        return runCatching {
+            val stat = StatFs(path)
+            stat.totalBytes.coerceAtLeast(0L) to stat.availableBytes.coerceAtLeast(0L)
+        }.getOrDefault(0L to 0L)
     }
 
     fun getShareableUri(item: OrbynItem): Uri? {
@@ -91,7 +284,7 @@ What works on real files:
             item.absolutePath != null -> {
                 val file = File(item.absolutePath)
                 if (file.exists()) {
-                    FileProvider.getUriForFile(context, authority, file)
+                    runCatching { FileProvider.getUriForFile(context, authority, file) }.getOrNull()
                 } else null
             }
             item.contentUriString != null -> Uri.parse(item.contentUriString)
@@ -99,93 +292,47 @@ What works on real files:
         }
     }
 
-    fun scanAllItems(
+    /** Instant, non-blocking single-directory listing for exploring any volume including huge SD cards. */
+    fun listDirectory(
+        volume: StorageVolumeInfo,
+        currentPath: String,
         bookmarks: Set<String>,
-        safFolders: List<MountedSafFolder>,
     ): List<OrbynItem> {
-        val results = mutableListOf<OrbynItem>()
-        scanDirectoryRecursive(rootDir, bookmarks, results)
-        safFolders.forEach { mounted ->
-            runCatching { scanSafTree(mounted, bookmarks, results) }
+        return if (volume.kind == StorageVolumeKind.SAF && volume.safTreeUriString != null) {
+            listSafDirectory(volume, currentPath, bookmarks)
+        } else {
+            val targetDir = File(currentPath).takeIf { it.exists() && it.isDirectory }
+                ?: File(volume.rootPath)
+            val children = runCatching { targetDir.listFiles() }.getOrNull() ?: return emptyList()
+            children.map { file -> fileToOrbynItem(file, volume, bookmarks, computeSnippet = false) }
         }
-        return results
     }
 
-    private fun scanDirectoryRecursive(
-        dir: File,
+    private fun listSafDirectory(
+        volume: StorageVolumeInfo,
+        currentPath: String,
         bookmarks: Set<String>,
-        out: MutableList<OrbynItem>,
-    ) {
-        val children = dir.listFiles() ?: return
-        val relParent = relativePathOf(dir)
-        for (file in children) {
-            val relPath = relativePathOf(file)
-            val isDir = file.isDirectory
-            val ext = if (isDir) "" else file.extension.uppercase(Locale.US)
-            val mime = if (isDir) "inode/directory" else guessMimeType(file.name)
-            val modified = file.lastModified()
-            val snippet = if (!isDir && isTextLike(ext) && file.length() in 1..128_000L) {
-                runCatching {
-                    file.readText(Charsets.UTF_8).replace(Regex("\\s+"), " ").trim().take(180)
-                }.getOrDefault("")
+    ): List<OrbynItem> {
+        val treeUri = Uri.parse(volume.safTreeUriString!!)
+        val parentDocId = runCatching {
+            if (currentPath == volume.safTreeUriString) {
+                DocumentsContract.getTreeDocumentId(treeUri)
             } else {
-                ""
+                DocumentsContract.getDocumentId(Uri.parse(currentPath))
             }
-            val sizeBytes = if (isDir) 0L else file.length()
-            val itemCount = if (isDir) (file.listFiles()?.size ?: 0) else 0
+        }.getOrElse { DocumentsContract.getTreeDocumentId(treeUri) }
 
-            out.add(
-                OrbynItem(
-                    id = relPath,
-                    name = file.name,
-                    volume = StorageVolume.INTERNAL,
-                    parentPath = relParent,
-                    isFolder = isDir,
-                    isHidden = file.name.startsWith("."),
-                    extension = ext,
-                    mimeType = mime,
-                    sizeBytes = sizeBytes,
-                    sizeLabel = if (isDir) "$itemCount items" else formatFileSize(sizeBytes),
-                    modifiedMillis = modified,
-                    modifiedLabel = formatRelativeTime(modified),
-                    modifiedDateFull = formatFullDate(modified),
-                    createdDateFull = formatFullDate(modified),
-                    category = classifyCategory(ext, mime, relParent),
-                    isBookmarked = relPath in bookmarks,
-                    itemCount = itemCount,
-                    previewKind = classifyPreview(ext, mime),
-                    searchSnippet = snippet,
-                    accessLabel = "Read/Write",
-                    isLocal = true,
-                    sourceLabel = "Internal storage",
-                    absolutePath = file.absolutePath,
-                )
-            )
-            if (isDir) {
-                scanDirectoryRecursive(file, bookmarks, out)
-            }
-        }
-    }
-
-    private fun scanSafTree(
-        mounted: MountedSafFolder,
-        bookmarks: Set<String>,
-        out: MutableList<OrbynItem>,
-    ) {
-        val treeUri = Uri.parse(mounted.uriString)
-        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        val visited = mutableSetOf<String>()
-
-        fun walk(parentDocId: String, depth: Int) {
-            if (depth > 3 || !visited.add(parentDocId) || out.size > 2000) return
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
-            val projection = arrayOf(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE,
-                DocumentsContract.Document.COLUMN_SIZE,
-                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-            )
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            DocumentsContract.Document.COLUMN_FLAGS,
+        )
+        val out = mutableListOf<OrbynItem>()
+        runCatching {
             context.contentResolver.query(childrenUri, projection, null, null, null)?.use { c ->
                 while (c.moveToNext()) {
                     val docId = c.getString(0) ?: continue
@@ -193,19 +340,21 @@ What works on real files:
                     val mime = c.getString(2) ?: "application/octet-stream"
                     val size = if (c.isNull(3)) 0L else c.getLong(3)
                     val modified = if (c.isNull(4)) 0L else c.getLong(4)
+                    val flags = if (c.isNull(5)) 0 else c.getInt(5)
                     val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                     val uriStr = docUri.toString()
                     val ext = if (isDir) "" else name.substringAfterLast('.', "").uppercase(Locale.US)
-                    val parentUriStr = if (parentDocId == rootDocId) mounted.uriString else {
-                        DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId).toString()
-                    }
+                    val writable = (flags and DocumentsContract.Document.FLAG_SUPPORTS_WRITE) != 0 ||
+                        (flags and DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE) != 0
+
                     out.add(
                         OrbynItem(
                             id = uriStr,
                             name = name,
-                            volume = StorageVolume.MOUNTED,
-                            parentPath = parentUriStr,
+                            volumeId = volume.id,
+                            volumeKind = StorageVolumeKind.SAF,
+                            parentPath = currentPath,
                             isFolder = isDir,
                             isHidden = name.startsWith("."),
                             extension = ext,
@@ -216,26 +365,198 @@ What works on real files:
                             modifiedLabel = formatRelativeTime(modified),
                             modifiedDateFull = formatFullDate(modified),
                             createdDateFull = formatFullDate(modified),
-                            category = classifyCategory(ext, mime, mounted.displayName),
+                            category = classifyCategory(ext, mime, volume.label),
                             isBookmarked = uriStr in bookmarks,
                             itemCount = 0,
                             previewKind = classifyPreview(ext, mime),
-                            searchSnippet = "",
-                            accessLabel = "SAF Read/Write",
+                            accessLabel = if (writable) "r/w" else "r/-",
+                            isWritable = writable,
                             isLocal = false,
-                            sourceLabel = mounted.displayName,
+                            sourceLabel = volume.label,
                             contentUriString = uriStr,
-                            safTreeUriString = mounted.uriString,
-                        )
+                            safTreeUriString = volume.safTreeUriString,
+                        ),
                     )
-                    if (isDir) {
-                        walk(docId, depth + 1)
-                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** Bounded smart index across Vault, Internal (if permitted), SD cards (if permitted), and SAF trees. */
+    fun scanBoundedIndex(
+        volumes: List<StorageVolumeInfo>,
+        bookmarks: Set<String>,
+        maxItemsTotal: Int = 1500,
+    ): List<OrbynItem> {
+        val results = mutableListOf<OrbynItem>()
+        val seenIds = mutableSetOf<String>()
+
+        fun addUnique(item: OrbynItem) {
+            if (seenIds.add(item.id)) results.add(item)
+        }
+
+        // Always index Vault completely first
+        volumes.filter { it.kind == StorageVolumeKind.VAULT }.forEach { vol ->
+            walkFilesystemBounded(
+                dir = File(vol.rootPath),
+                volume = vol,
+                bookmarks = bookmarks,
+                maxDepth = 5,
+                maxItems = 500,
+                currentDepth = 0,
+                onItem = ::addUnique,
+                currentCount = { results.size },
+            )
+        }
+
+        // Index Internal & removable SD cards smartly (skip huge OS cache dirs)
+        volumes.filter {
+            (it.kind == StorageVolumeKind.INTERNAL || it.kind == StorageVolumeKind.SD_CARD || it.kind == StorageVolumeKind.USB) &&
+                !it.needsPermission
+        }.forEach { vol ->
+            val root = File(vol.rootPath)
+            if (root.exists() && root.canRead()) {
+                val cap = (maxItemsTotal - results.size).coerceAtLeast(0)
+                if (cap > 0) {
+                    walkFilesystemBounded(
+                        dir = root,
+                        volume = vol,
+                        bookmarks = bookmarks,
+                        maxDepth = 3,
+                        maxItems = results.size + 450,
+                        currentDepth = 0,
+                        onItem = ::addUnique,
+                        currentCount = { results.size },
+                    )
                 }
             }
         }
 
-        walk(rootDocId, 0)
+        // Shallow index SAF mounted folders
+        volumes.filter { it.kind == StorageVolumeKind.SAF && it.safTreeUriString != null }.forEach { vol ->
+            walkSafBounded(
+                volume = vol,
+                bookmarks = bookmarks,
+                maxDepth = 2,
+                maxItems = maxItemsTotal,
+                onItem = ::addUnique,
+                currentCount = { results.size },
+            )
+        }
+
+        return results
+    }
+
+    private fun walkFilesystemBounded(
+        dir: File,
+        volume: StorageVolumeInfo,
+        bookmarks: Set<String>,
+        maxDepth: Int,
+        maxItems: Int,
+        currentDepth: Int,
+        onItem: (OrbynItem) -> Unit,
+        currentCount: () -> Int,
+    ) {
+        if (currentDepth > maxDepth || currentCount() >= maxItems) return
+        val name = dir.name
+        if (currentDepth > 0 && name in SKIP_INDEX_DIRS) return
+        val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+        for (file in children) {
+            if (currentCount() >= maxItems) return
+            val item = fileToOrbynItem(
+                file = file,
+                volume = volume,
+                bookmarks = bookmarks,
+                computeSnippet = volume.kind == StorageVolumeKind.VAULT,
+            )
+            onItem(item)
+            if (file.isDirectory && !file.name.startsWith(".")) {
+                walkFilesystemBounded(file, volume, bookmarks, maxDepth, maxItems, currentDepth + 1, onItem, currentCount)
+            }
+        }
+    }
+
+    private fun walkSafBounded(
+        volume: StorageVolumeInfo,
+        bookmarks: Set<String>,
+        maxDepth: Int,
+        maxItems: Int,
+        onItem: (OrbynItem) -> Unit,
+        currentCount: () -> Int,
+    ) {
+        val treeUri = Uri.parse(volume.safTreeUriString ?: return)
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return
+        val visited = mutableSetOf<String>()
+
+        fun walk(docUriStr: String, depth: Int) {
+            if (depth > maxDepth || currentCount() >= maxItems || !visited.add(docUriStr)) return
+            val entries = listSafDirectory(volume, docUriStr, bookmarks)
+            for (item in entries) {
+                if (currentCount() >= maxItems) return
+                onItem(item)
+                if (item.isFolder && item.contentUriString != null) {
+                    walk(item.contentUriString, depth + 1)
+                }
+            }
+        }
+        walk(volume.safTreeUriString, 0)
+    }
+
+    private fun fileToOrbynItem(
+        file: File,
+        volume: StorageVolumeInfo,
+        bookmarks: Set<String>,
+        computeSnippet: Boolean,
+    ): OrbynItem {
+        val isDir = file.isDirectory
+        val ext = if (isDir) "" else file.extension.uppercase(Locale.US)
+        val mime = if (isDir) "inode/directory" else guessMimeType(file.name)
+        val modified = file.lastModified()
+        val canRead = runCatching { file.canRead() }.getOrDefault(false)
+        val canWrite = volume.isWritable && runCatching { file.canWrite() }.getOrDefault(false)
+        val perm = when {
+            canRead && canWrite -> "r/w"
+            canRead -> "r/-"
+            else -> "-/-"
+        }
+        val sizeBytes = if (isDir) 0L else runCatching { file.length() }.getOrDefault(0L)
+        val itemCount = if (isDir) (runCatching { file.list()?.size }.getOrNull() ?: 0) else 0
+        val snippet = if (computeSnippet && !isDir && isTextLike(ext) && sizeBytes in 1..64_000L) {
+            runCatching {
+                file.readText(Charsets.UTF_8).replace(Regex("\\s+"), " ").trim().take(180)
+            }.getOrDefault("")
+        } else {
+            ""
+        }
+        val absPath = file.absolutePath
+        return OrbynItem(
+            id = absPath,
+            name = file.name,
+            volumeId = volume.id,
+            volumeKind = volume.kind,
+            parentPath = file.parent ?: volume.rootPath,
+            isFolder = isDir,
+            isHidden = file.name.startsWith("."),
+            extension = ext,
+            mimeType = mime,
+            sizeBytes = sizeBytes,
+            sizeLabel = if (isDir) "$itemCount items" else formatFileSize(sizeBytes),
+            modifiedMillis = modified,
+            modifiedLabel = formatRelativeTime(modified),
+            modifiedDateFull = formatFullDate(modified),
+            createdDateFull = formatFullDate(modified),
+            category = classifyCategory(ext, mime, file.parent ?: ""),
+            isBookmarked = absPath in bookmarks,
+            itemCount = itemCount,
+            previewKind = classifyPreview(ext, mime),
+            searchSnippet = snippet,
+            accessLabel = perm,
+            isWritable = canWrite,
+            isLocal = true,
+            sourceLabel = volume.label,
+            absolutePath = absPath,
+        )
     }
 
     fun resolveSafTreeDisplayName(treeUri: Uri): String {
@@ -256,19 +577,27 @@ What works on real files:
             ?: "Mounted Folder"
     }
 
-    fun computeStorageBreakdown(items: List<OrbynItem>): StorageBreakdown {
-        val stat = runCatching { StatFs(Environment.getDataDirectory().path) }.getOrNull()
-        val total = stat?.totalBytes ?: 1L
-        val free = stat?.availableBytes ?: 0L
+    fun computeStorageBreakdown(
+        items: List<OrbynItem>,
+        volumes: List<StorageVolumeInfo>,
+    ): StorageBreakdown {
+        val internalVol = volumes.firstOrNull { it.kind == StorageVolumeKind.INTERNAL }
+        val sdVol = volumes.firstOrNull { it.kind == StorageVolumeKind.SD_CARD || it.kind == StorageVolumeKind.USB }
+        val fallbackStat = safeStat(Environment.getDataDirectory().path)
+
+        val total = internalVol?.totalBytes?.takeIf { it > 0L } ?: fallbackStat.first.coerceAtLeast(1L)
+        val free = internalVol?.freeBytes ?: fallbackStat.second
         val used = (total - free).coerceAtLeast(0L)
 
         var media = 0L
         var docs = 0L
+        var archives = 0L
         var other = 0L
-        items.filter { !it.isFolder && it.isLocal }.forEach { item ->
+        items.filter { !it.isFolder }.forEach { item ->
             when (item.category) {
                 FileCategory.IMAGES, FileCategory.VIDEOS, FileCategory.AUDIO -> media += item.sizeBytes
                 FileCategory.DOCUMENTS -> docs += item.sizeBytes
+                FileCategory.ARCHIVES -> archives += item.sizeBytes
                 else -> other += item.sizeBytes
             }
         }
@@ -276,35 +605,84 @@ What works on real files:
             deviceUsedBytes = used,
             deviceTotalBytes = total,
             deviceFreeBytes = free,
+            sdUsedBytes = sdVol?.usedBytes ?: 0L,
+            sdTotalBytes = sdVol?.totalBytes ?: 0L,
+            sdFreeBytes = sdVol?.freeBytes ?: 0L,
+            hasSdCard = sdVol != null,
             mediaBytes = media,
             docsBytes = docs,
+            archiveBytes = archives,
             otherBytes = other,
-            totalIndexedBytes = media + docs + other,
+            totalIndexedBytes = media + docs + archives + other,
         )
     }
 
-    // --- Real File Operations ---
-
-    fun createFolder(parentRelPath: String, name: String): File {
-        val cleanName = sanitizeName(name)
-        val parent = resolveLocalFile(parentRelPath)
-        val target = uniqueFile(parent, cleanName, isFolder = true)
-        if (!target.mkdirs()) error("Could not create folder $cleanName")
-        return target
+    /** Real category distribution counts for the dot-matrix chart. */
+    fun computeCategoryDistribution(items: List<OrbynItem>): List<Pair<String, Int>> {
+        val files = items.filter { !it.isFolder }
+        return listOf(
+            "Img" to files.count { it.category == FileCategory.IMAGES },
+            "Vid" to files.count { it.category == FileCategory.VIDEOS },
+            "Aud" to files.count { it.category == FileCategory.AUDIO },
+            "Doc" to files.count { it.category == FileCategory.DOCUMENTS },
+            "Dl" to files.count { it.category == FileCategory.DOWNLOADS },
+            "Zip" to files.count { it.category == FileCategory.ARCHIVES },
+            "Apk" to files.count { it.category == FileCategory.APKS },
+        )
     }
 
-    fun createTextFile(parentRelPath: String, name: String, content: String): File {
+    // --- Real Multi-Volume CRUD ---
+
+    fun createFolder(volume: StorageVolumeInfo, parentPath: String, name: String): String {
+        val cleanName = sanitizeName(name)
+        if (volume.kind == StorageVolumeKind.SAF && volume.safTreeUriString != null) {
+            val treeUri = Uri.parse(volume.safTreeUriString)
+            val parentUri = resolveSafParentUri(treeUri, parentPath)
+            val created = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentUri,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                cleanName,
+            ) ?: error("SAF provider refused folder creation")
+            return created.toString()
+        }
+        require(volume.isWritable) { "${volume.label} is read-only. Grant permission or mount via SAF." }
+        val parent = File(parentPath).apply { if (!exists()) mkdirs() }
+        val target = uniqueFile(parent, cleanName, isFolder = true)
+        if (!target.mkdirs()) error("Permission denied creating '$cleanName' on ${volume.label}")
+        return target.absolutePath
+    }
+
+    fun createTextFile(volume: StorageVolumeInfo, parentPath: String, name: String, content: String): String {
         val cleanName = sanitizeName(name).let { if (it.contains('.')) it else "$it.md" }
-        val parent = resolveLocalFile(parentRelPath)
+        if (volume.kind == StorageVolumeKind.SAF && volume.safTreeUriString != null) {
+            val treeUri = Uri.parse(volume.safTreeUriString)
+            val parentUri = resolveSafParentUri(treeUri, parentPath)
+            val mime = guessMimeType(cleanName)
+            val created = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentUri,
+                mime,
+                cleanName,
+            ) ?: error("SAF provider refused file creation")
+            context.contentResolver.openOutputStream(created, "wt")?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+            }
+            return created.toString()
+        }
+        require(volume.isWritable) { "${volume.label} is read-only." }
+        val parent = File(parentPath).apply { if (!exists()) mkdirs() }
         val target = uniqueFile(parent, cleanName, isFolder = false)
         target.writeText(content, Charsets.UTF_8)
-        return target
+        return target.absolutePath
     }
 
     fun saveTextContent(item: OrbynItem, newContent: String) {
         when {
             item.absolutePath != null -> {
-                File(item.absolutePath).writeText(newContent, Charsets.UTF_8)
+                val f = File(item.absolutePath)
+                if (!f.canWrite() && !item.isWritable) error("File is read-only")
+                f.writeText(newContent, Charsets.UTF_8)
             }
             item.contentUriString != null -> {
                 val uri = Uri.parse(item.contentUriString)
@@ -328,8 +706,13 @@ What works on real files:
         }
     }
 
-    fun importUriIntoLocal(sourceUri: Uri, targetRelParent: String): File {
+    fun importUriIntoDestination(
+        sourceUri: Uri,
+        volume: StorageVolumeInfo,
+        targetParentPath: String,
+    ): String {
         var displayName = "imported_file"
+        var mimeType = context.contentResolver.getType(sourceUri) ?: "application/octet-stream"
         context.contentResolver.query(
             sourceUri,
             arrayOf(OpenableColumns.DISPLAY_NAME),
@@ -341,15 +724,34 @@ What works on real files:
                 displayName = c.getString(0)?.takeIf { it.isNotBlank() } ?: displayName
             }
         }
-        val parent = resolveLocalFile(targetRelParent).apply { if (!exists()) mkdirs() }
         val safeName = sanitizeName(displayName)
-        val dest = uniqueFile(parent, safeName, isFolder = false)
+
+        if (volume.kind == StorageVolumeKind.SAF && volume.safTreeUriString != null) {
+            val treeUri = Uri.parse(volume.safTreeUriString)
+            val parentUri = resolveSafParentUri(treeUri, targetParentPath)
+            val created = DocumentsContract.createDocument(
+                context.contentResolver,
+                parentUri,
+                mimeType,
+                safeName,
+            ) ?: error("SAF provider refused import")
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                context.contentResolver.openOutputStream(created)?.use { output ->
+                    input.copyTo(output)
+                }
+            }
+            return created.toString()
+        }
+
+        val parentDir = if (volume.isWritable) File(targetParentPath) else File(vaultRoot, "Downloads")
+        parentDir.mkdirs()
+        val dest = uniqueFile(parentDir, safeName, isFolder = false)
         context.contentResolver.openInputStream(sourceUri)?.use { input ->
             BufferedOutputStream(FileOutputStream(dest)).use { output ->
                 input.copyTo(output)
             }
         } ?: error("Unable to open selected file")
-        return dest
+        return dest.absolutePath
     }
 
     fun renameItem(item: OrbynItem, newName: String): String {
@@ -359,8 +761,8 @@ What works on real files:
                 val src = File(item.absolutePath)
                 val dest = File(src.parentFile, clean)
                 if (dest.exists()) error("$clean already exists")
-                if (!src.renameTo(dest)) error("Rename failed")
-                relativePathOf(dest)
+                if (!src.renameTo(dest)) error("Rename failed (check volume permissions)")
+                dest.absolutePath
             }
             item.contentUriString != null -> {
                 val renamed = DocumentsContract.renameDocument(
@@ -374,12 +776,20 @@ What works on real files:
         }
     }
 
-    fun copyItem(item: OrbynItem, targetRelParent: String): File {
-        val destDir = resolveLocalFile(targetRelParent).apply { if (!exists()) mkdirs() }
+    /** Real copy supporting cross-volume transfer (Internal <-> SD Card <-> Vault <-> SAF). */
+    fun copyItemToPath(item: OrbynItem, destDirPath: String): File {
+        val destDir = File(destDirPath).apply { if (!exists()) mkdirs() }
         if (item.absolutePath != null) {
             val src = File(item.absolutePath)
             val dest = uniqueFile(destDir, src.name, src.isDirectory)
-            src.copyRecursively(dest, overwrite = false)
+            if (src.isDirectory) {
+                if (dest.canonicalPath.startsWith(src.canonicalPath + File.separator)) {
+                    error("Cannot copy a folder into itself")
+                }
+                src.copyRecursively(dest, overwrite = false)
+            } else {
+                src.copyTo(dest, overwrite = false)
+            }
             return dest
         }
         if (item.contentUriString != null && !item.isFolder) {
@@ -389,23 +799,27 @@ What works on real files:
             } ?: error("Could not read SAF file")
             return dest
         }
-        error("Copy is supported for local files/folders and SAF files")
+        error("Copy is supported for filesystem files/folders and SAF files")
     }
 
-    fun moveLocalItem(item: OrbynItem, targetRelParent: String): String {
-        val destDir = resolveLocalFile(targetRelParent).apply { if (!exists()) mkdirs() }
+    /** Real move supporting cross-volume transfer (atomic rename on same volume, copy+delete cross-volume). */
+    fun moveItemToPath(item: OrbynItem, destDirPath: String): String {
+        val destDir = File(destDirPath).apply { if (!exists()) mkdirs() }
         if (item.absolutePath != null) {
             val src = File(item.absolutePath)
             val dest = uniqueFile(destDir, src.name, src.isDirectory)
+            if (src.isDirectory && dest.canonicalPath.startsWith(src.canonicalPath + File.separator)) {
+                error("Cannot move a folder into itself")
+            }
             if (!src.renameTo(dest)) {
-                src.copyRecursively(dest, overwrite = false)
+                if (src.isDirectory) src.copyRecursively(dest, overwrite = false) else src.copyTo(dest, overwrite = false)
                 src.deleteRecursively()
             }
-            return relativePathOf(dest)
+            return dest.absolutePath
         }
-        val copied = copyItem(item, targetRelParent)
+        val copied = copyItemToPath(item, destDirPath)
         deleteItem(item)
-        return relativePathOf(copied)
+        return copied.absolutePath
     }
 
     fun deleteItem(item: OrbynItem) {
@@ -424,13 +838,18 @@ What works on real files:
         }
     }
 
-    /** Creates a real .zip archive on disk compressing a file or directory recursively. */
     fun createZipArchive(item: OrbynItem): File {
-        val src = if (item.absolutePath != null) File(item.absolutePath) else {
-            copyItem(item, item.parentPath.takeIf { item.volume == StorageVolume.INTERNAL } ?: "/Archives")
+        val fallbackDir = File(vaultRoot, "Archives").apply { mkdirs() }
+        val src = if (item.absolutePath != null) {
+            File(item.absolutePath)
+        } else {
+            copyItemToPath(item, fallbackDir.absolutePath)
         }
-        val outDir = if (item.volume == StorageVolume.INTERNAL) src.parentFile ?: resolveLocalFile("/Archives") else resolveLocalFile("/Archives")
-        if (!outDir.exists()) outDir.mkdirs()
+        val outDir = if (src.parentFile?.canWrite() == true && item.isWritable) {
+            src.parentFile!!
+        } else {
+            fallbackDir
+        }
         val zipBase = src.nameWithoutExtension.ifBlank { src.name }
         val zipFile = uniqueFile(outDir, "$zipBase.zip", isFolder = false)
 
@@ -455,13 +874,12 @@ What works on real files:
         return zipFile
     }
 
-    /** Lists real entries inside a .zip archive. */
     fun listZipEntries(item: OrbynItem): List<Pair<String, Long>> {
         val out = mutableListOf<Pair<String, Long>>()
         if (item.absolutePath != null) {
             ZipFile(File(item.absolutePath)).use { zf ->
                 val entries = zf.entries()
-                while (entries.hasMoreElements() && out.size < 100) {
+                while (entries.hasMoreElements() && out.size < 120) {
                     val e = entries.nextElement()
                     out.add(e.name to e.size.coerceAtLeast(0L))
                 }
@@ -470,7 +888,7 @@ What works on real files:
             context.contentResolver.openInputStream(Uri.parse(item.contentUriString))?.use { stream ->
                 ZipInputStream(BufferedInputStream(stream)).use { zis ->
                     var e = zis.nextEntry
-                    while (e != null && out.size < 100) {
+                    while (e != null && out.size < 120) {
                         out.add(e.name to e.size.coerceAtLeast(0L))
                         e = zis.nextEntry
                     }
@@ -480,10 +898,13 @@ What works on real files:
         return out
     }
 
-    /** Extracts a real .zip archive into a subfolder with Zip-Slip protection. */
     fun extractZipArchive(item: OrbynItem): File {
-        val parentRel = if (item.volume == StorageVolume.INTERNAL) item.parentPath else "/Archives"
-        val parentDir = resolveLocalFile(parentRel).apply { if (!exists()) mkdirs() }
+        val fallbackDir = File(vaultRoot, "Archives").apply { mkdirs() }
+        val parentDir = if (item.absolutePath != null && item.isWritable) {
+            File(item.parentPath).takeIf { it.canWrite() } ?: fallbackDir
+        } else {
+            fallbackDir
+        }
         val targetDir = uniqueFile(parentDir, item.name.substringBeforeLast('.').ifBlank { "extracted" }, isFolder = true)
         targetDir.mkdirs()
         val canonicalTarget = targetDir.canonicalPath
@@ -518,7 +939,6 @@ What works on real files:
         return targetDir
     }
 
-    /** Computes a real SHA-256 hex digest of a file on disk or via SAF. */
     fun computeSha256(item: OrbynItem): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val stream = when {
@@ -537,10 +957,9 @@ What works on real files:
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    /** Scans real local files by size + SHA-256 digest to find genuine byte-identical duplicates. */
     fun scanDuplicates(items: List<OrbynItem>): List<DuplicateSet> {
         val candidates = items
-            .filter { !it.isFolder && it.isLocal && it.sizeBytes > 0L }
+            .filter { !it.isFolder && it.isLocal && it.isWritable && it.sizeBytes in 1L..200_000_000L }
             .groupBy { it.sizeBytes }
             .filter { it.value.size > 1 }
 
@@ -561,6 +980,17 @@ What works on real files:
                 )
             }
             .sortedByDescending { it.reclaimableBytes }
+    }
+
+    private fun resolveSafParentUri(treeUri: Uri, parentPath: String): Uri {
+        val docId = runCatching {
+            if (parentPath == treeUri.toString()) {
+                DocumentsContract.getTreeDocumentId(treeUri)
+            } else {
+                DocumentsContract.getDocumentId(Uri.parse(parentPath))
+            }
+        }.getOrElse { DocumentsContract.getTreeDocumentId(treeUri) }
+        return DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
     }
 
     private fun uniqueFile(parent: File, desiredName: String, isFolder: Boolean): File {
@@ -585,6 +1015,8 @@ What works on real files:
     }
 
     companion object {
+        private val SKIP_INDEX_DIRS = setOf("data", "obb", ".thumbnails", ".cache", "cache")
+
         fun formatFileSize(bytes: Long): String {
             if (bytes <= 0L) return "0 B"
             val kb = 1024.0
@@ -628,21 +1060,23 @@ What works on real files:
                 "json" -> "application/json"
                 "xml" -> "application/xml"
                 "csv" -> "text/csv"
+                "apk" -> "application/vnd.android.package-archive"
                 else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
             }
         }
 
         fun isTextLike(ext: String): Boolean = ext.uppercase(Locale.US) in setOf(
-            "TXT", "MD", "KT", "KTS", "JAVA", "SQL", "JSON", "XML", "CSV", "LOG", "YAML", "YML", "PY", "JS", "TS", "HTML", "CSS", "SH", "GRADLE", "TOML",
+            "TXT", "MD", "KT", "KTS", "JAVA", "SQL", "JSON", "XML", "CSV", "LOG", "YAML", "YML", "PY", "JS", "TS", "HTML", "CSS", "SH", "GRADLE", "TOML", "CONF", "INI", "PROPS", "PROPERTIES",
         )
 
         fun classifyCategory(ext: String, mime: String, parentPath: String): FileCategory {
             val upper = ext.uppercase(Locale.US)
             return when {
-                parentPath.contains("Downloads", ignoreCase = true) && mime != "image/jpeg" && mime != "image/png" -> FileCategory.DOWNLOADS
-                mime.startsWith("image/") || upper in setOf("PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP") -> FileCategory.IMAGES
+                upper == "APK" || mime == "application/vnd.android.package-archive" -> FileCategory.APKS
+                parentPath.contains("Download", ignoreCase = true) && !mime.startsWith("image/") && !mime.startsWith("video/") -> FileCategory.DOWNLOADS
+                mime.startsWith("image/") || upper in setOf("PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP", "HEIC") -> FileCategory.IMAGES
                 mime.startsWith("video/") || upper in setOf("MP4", "MKV", "MOV", "AVI", "WEBM") -> FileCategory.VIDEOS
-                mime.startsWith("audio/") || upper in setOf("MP3", "WAV", "M4A", "OGG", "FLAC", "AAC") -> FileCategory.AUDIO
+                mime.startsWith("audio/") || upper in setOf("MP3", "WAV", "M4A", "OGG", "FLAC", "AAC", "OPUS") -> FileCategory.AUDIO
                 upper in setOf("ZIP", "RAR", "7Z", "TAR", "GZ", "BAK") -> FileCategory.ARCHIVES
                 else -> FileCategory.DOCUMENTS
             }
@@ -652,8 +1086,8 @@ What works on real files:
             val upper = ext.uppercase(Locale.US)
             return when {
                 upper == "PDF" || mime == "application/pdf" -> PreviewKind.PDF
-                mime.startsWith("image/") || upper in setOf("PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP") -> PreviewKind.IMAGE
-                mime.startsWith("audio/") || upper in setOf("MP3", "WAV", "M4A", "OGG", "FLAC", "AAC") -> PreviewKind.AUDIO
+                mime.startsWith("image/") || upper in setOf("PNG", "JPG", "JPEG", "WEBP", "GIF", "BMP", "HEIC") -> PreviewKind.IMAGE
+                mime.startsWith("audio/") || upper in setOf("MP3", "WAV", "M4A", "OGG", "FLAC", "AAC", "OPUS") -> PreviewKind.AUDIO
                 mime.startsWith("video/") || upper in setOf("MP4", "MKV", "MOV", "WEBM") -> PreviewKind.VIDEO
                 upper == "ZIP" -> PreviewKind.ARCHIVE
                 isTextLike(upper) || mime.startsWith("text/") -> PreviewKind.CODE

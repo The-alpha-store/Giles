@@ -1,8 +1,31 @@
 package com.example.data
 
-enum class StorageVolume(val label: String, val rootLabel: String) {
-    INTERNAL("Internal", "Internal"),
-    MOUNTED("Mounted (SAF)", "SAF"),
+enum class StorageVolumeKind(val shortLabel: String) {
+    VAULT("Vault"),
+    INTERNAL("Internal"),
+    SD_CARD("SD Card"),
+    USB("USB OTG"),
+    SYSTEM_RO("System"),
+    SAF("SAF"),
+}
+
+data class StorageVolumeInfo(
+    val id: String,
+    val label: String,
+    val kind: StorageVolumeKind,
+    val rootPath: String,               // Absolute path for filesystem volumes, or SAF tree URI string
+    val totalBytes: Long = 0L,
+    val freeBytes: Long = 0L,
+    val isWritable: Boolean = true,
+    val isRemovable: Boolean = false,
+    val isMounted: Boolean = true,
+    val needsPermission: Boolean = false,
+    val safTreeUriString: String? = null,
+    val description: String = "",
+) {
+    val usedBytes: Long get() = (totalBytes - freeBytes).coerceAtLeast(0L)
+    val usedPercent: Int
+        get() = if (totalBytes <= 0L) 0 else ((usedBytes.toDouble() / totalBytes.toDouble()) * 100.0).toInt().coerceIn(0, 100)
 }
 
 enum class FileCategory(val label: String) {
@@ -13,6 +36,7 @@ enum class FileCategory(val label: String) {
     VIDEOS("Videos"),
     AUDIO("Audio"),
     ARCHIVES("Archives"),
+    APKS("APKs"),
 }
 
 enum class PreviewKind(val label: String) {
@@ -32,23 +56,26 @@ enum class SortMode(val label: String) {
 }
 
 enum class AccentKind {
+    EMERALD,
     VIOLET,
     COBALT,
     CYAN,
+    AMBER,
 }
 
 enum class ActivityCategory(val label: String) {
     ALL("All"),
     EDITS("Files"),
     SPACES("Spaces"),
-    INDEX("Index"),
+    INDEX("System"),
 }
 
 data class OrbynItem(
-    val id: String,              // Relative path for INTERNAL (e.g. "/Documents/file.txt") or SAF content:// URI string
+    val id: String,                     // Absolute path for filesystem volumes, or SAF document URI string
     val name: String,
-    val volume: StorageVolume,
-    val parentPath: String,      // For INTERNAL: "/Documents" or "/"; for SAF: treeUri or display path
+    val volumeId: String,
+    val volumeKind: StorageVolumeKind,
+    val parentPath: String,             // Absolute dir path (FS) or parent doc/tree URI (SAF)
     val isFolder: Boolean,
     val isHidden: Boolean = false,
     val extension: String = "",
@@ -64,7 +91,8 @@ data class OrbynItem(
     val itemCount: Int = 0,
     val previewKind: PreviewKind = PreviewKind.NONE,
     val searchSnippet: String = "",
-    val accessLabel: String = "Read/Write",
+    val accessLabel: String = "r/w",
+    val isWritable: Boolean = true,
     val isLocal: Boolean = true,
     val sourceLabel: String = "Internal storage",
     val absolutePath: String? = null,
@@ -72,11 +100,7 @@ data class OrbynItem(
     val safTreeUriString: String? = null,
 ) {
     val fullPath: String
-        get() = if (volume == StorageVolume.INTERNAL) {
-            if (parentPath == "/") "/$name" else "$parentPath/$name"
-        } else {
-            id
-        }
+        get() = absolutePath ?: contentUriString ?: id
 }
 
 data class SpaceNote(
@@ -129,8 +153,13 @@ data class StorageBreakdown(
     val deviceUsedBytes: Long = 0L,
     val deviceTotalBytes: Long = 1L,
     val deviceFreeBytes: Long = 0L,
+    val sdUsedBytes: Long = 0L,
+    val sdTotalBytes: Long = 0L,
+    val sdFreeBytes: Long = 0L,
+    val hasSdCard: Boolean = false,
     val mediaBytes: Long = 0L,
     val docsBytes: Long = 0L,
+    val archiveBytes: Long = 0L,
     val otherBytes: Long = 0L,
     val totalIndexedBytes: Long = 0L,
 ) {
@@ -141,10 +170,37 @@ data class StorageBreakdown(
         get() = ((deviceUsedBytes.toDouble() / deviceTotalBytes.coerceAtLeast(1L).toDouble()) * 100.0)
             .toInt()
             .coerceIn(0, 100)
+    val sdUsedPercent: Int
+        get() = if (sdTotalBytes <= 0L) 0 else ((sdUsedBytes.toDouble() / sdTotalBytes.toDouble()) * 100.0)
+            .toInt()
+            .coerceIn(0, 100)
 }
 
+data class ConsoleEntry(
+    val id: String,
+    val command: String,
+    val status: String,         // "OK", "ERR", "INFO"
+    val durationMs: Long,
+    val summary: String,
+    val jsonOutput: String,
+    val timestampLabel: String,
+    val isError: Boolean = false,
+)
+
+data class StoragePermissionStatus(
+    val hasAllFilesAccess: Boolean,
+    val needsLegacyRuntimePermission: Boolean,
+    val sdkInt: Int,
+)
+
 data class OrbynDataState(
-    val items: List<OrbynItem> = emptyList(),
+    val volumes: List<StorageVolumeInfo> = emptyList(),
+    val permissionStatus: StoragePermissionStatus = StoragePermissionStatus(
+        hasAllFilesAccess = false,
+        needsLegacyRuntimePermission = false,
+        sdkInt = 36,
+    ),
+    val indexedItems: List<OrbynItem> = emptyList(),
     val safFolders: List<MountedSafFolder> = emptyList(),
     val spaces: List<OrbynSpace> = emptyList(),
     val activities: List<ActivityEntry> = emptyList(),
@@ -154,8 +210,10 @@ data class OrbynDataState(
     val isScanning: Boolean = false,
     val lastIndexedMillis: Long = 0L,
     val userName: String = "Aria",
+    val categoryDistribution: List<Pair<String, Int>> = emptyList(),
 ) {
-    val indexedFileCount: Int get() = items.count { !it.isFolder }
+    val indexedFileCount: Int get() = indexedItems.count { !it.isFolder }
     val totalDuplicateCount: Int get() = duplicates.sumOf { (it.items.size - 1).coerceAtLeast(0) }
     val totalReclaimableBytes: Long get() = duplicates.sumOf { it.reclaimableBytes }
+    val items: List<OrbynItem> get() = indexedItems
 }

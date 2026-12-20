@@ -10,7 +10,6 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,16 +23,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Pause
@@ -56,7 +54,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -70,22 +67,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.ui.unit.sp
 import com.example.data.OrbynFileEngine
 import com.example.data.OrbynItem
 import com.example.data.OrbynSpace
 import com.example.data.PreviewKind
-import com.example.ui.components.MetadataLine
 import com.example.ui.components.accentColorFor
-import com.example.ui.components.itemVisualStyle
-import com.example.ui.components.spaceIconFor
+import com.example.ui.components.fileTypeVisuals
 import com.example.ui.theme.MonoSmallStyle
 import com.example.ui.theme.OrbynThemeTokens
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +106,7 @@ fun FileDetailsScreen(
 ) {
     val ext = OrbynThemeTokens.colors
     var sha256 by remember(item.id) { mutableStateOf("Calculating…") }
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = Details, 1 = JSON, 2 = Spaces
 
     LaunchedEffect(item.id, item.modifiedMillis) {
         sha256 = withContext(Dispatchers.IO) {
@@ -121,79 +115,41 @@ fun FileDetailsScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Contextual Detail Header
-        Surface(color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f), modifier = Modifier.fillMaxWidth()) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickable(onClick = onBack)
-                            .testTag("details_back_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.cd_back),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "File Details",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = if (item.isLocal) item.parentPath else item.sourceLabel,
-                            style = MonoSmallStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .clickable(onClick = onShare)
-                            .testTag("details_share_button"),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Share,
-                            contentDescription = stringResource(R.string.cd_share),
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onSurface)
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${item.sourceLabel} · ${item.sizeLabel} · ${item.accessLabel}", style = MonoSmallStyle, color = if (item.isWritable) ext.emeraldPulse else ext.amberWarning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onToggleBookmark) {
+                Icon(
+                    if (item.isBookmarked) Icons.Rounded.Star else Icons.Outlined.StarOutline,
+                    contentDescription = "Bookmark",
+                    tint = if (item.isBookmarked) ext.amberWarning else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onShare) {
+                Icon(Icons.Outlined.Share, contentDescription = "Share", tint = ext.emeraldPulse)
             }
         }
+        HorizontalDivider(color = ext.borderSubtle)
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 680.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 120.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // REAL File-Type Previewer based on actual item type
+                // Real Native Preview
                 item {
                     when (item.previewKind) {
                         PreviewKind.CODE -> RealTextEditorCard(item, fileEngine, onSaveText)
@@ -206,125 +162,92 @@ fun FileDetailsScreen(
                     }
                 }
 
-                // File Identity + Bookmark + Primary Operations
+                // Action Row
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top,
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenExternal,
+                            colors = ButtonDefaults.buttonColors(containerColor = ext.emeraldPulse, contentColor = Color(0xFF041F14)),
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(vertical = 10.dp),
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = "${item.sizeLabel} · ${item.mimeType} · ${item.sourceLabel}",
-                                    style = MonoSmallStyle,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(" Open")
+                        }
+                        IconActionPill(Icons.AutoMirrored.Outlined.DriveFileMove, "Move", item.isWritable, ext.cyanPulse, onMoveClick)
+                        IconActionPill(Icons.Outlined.Workspaces, "Space", true, ext.electricViolet, onSpaceClick)
+                        IconActionPill(Icons.Outlined.DeleteOutline, "Delete", item.isWritable, ext.dangerRed, onDeleteClick)
+                    }
+                }
+
+                // Tab Switcher: Details | JSON | Spaces (inspired by Image 3 & 4 Inspector!)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("Details", "JSON Inspector", "Spaces (${connectedSpaces.size})").forEachIndexed { idx, label ->
+                            val selected = activeTab == idx
                             Surface(
-                                onClick = onToggleBookmark,
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, ext.borderSubtle),
-                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                onClick = { activeTab = idx },
+                                shape = CircleShape,
+                                color = if (selected) ext.emeraldPulse.copy(alpha = 0.16f) else ext.glassSurface,
+                                border = BorderStroke(1.dp, if (selected) ext.emeraldPulse else ext.borderSubtle),
                             ) {
-                                Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (item.isBookmarked) Icons.Rounded.Star else Icons.Outlined.StarOutline,
-                                        contentDescription = stringResource(R.string.cd_bookmark),
-                                        tint = if (item.isBookmarked) ext.cyanPulse else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DetailActionButton("Open", Icons.Outlined.OpenInNew, ext.electricViolet, onOpenExternal, Modifier.weight(1f))
-                            DetailActionButton("Move", Icons.Outlined.DriveFileMove, ext.cobaltBlue, onMoveClick, Modifier.weight(1f))
-                            DetailActionButton("Space", Icons.Outlined.Workspaces, ext.cyanPulse, onSpaceClick, Modifier.weight(1f))
-                            DetailActionButton("Delete", Icons.Outlined.Delete, MaterialTheme.colorScheme.error, onDeleteClick, Modifier.weight(1f))
-                        }
-                    }
-                }
-
-                // Real Metadata + SHA-256 Checksum
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.section_metadata).uppercase(Locale.US),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, ext.borderSubtle),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                MetadataLine("Location", if (item.isLocal) "Internal${item.parentPath}" else item.sourceLabel)
-                                HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
-                                MetadataLine("Size", "${item.sizeLabel} (${item.sizeBytes} bytes)")
-                                HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
-                                MetadataLine("Modified", item.modifiedDateFull)
-                                HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
-                                MetadataLine("Access", item.accessLabel, valueColor = ext.success)
-                                HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("SHA-256", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(sha256, style = MonoSmallStyle, color = ext.cyanPulse)
-                                }
+                                Text(label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium), color = if (selected) ext.emeraldPulse else MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                             }
                         }
                     }
                 }
 
-                // Connected Spaces
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.section_connected_spaces).uppercase(Locale.US),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (connectedSpaces.isEmpty()) {
+                when (activeTab) {
+                    0 -> item {
+                        Surface(shape = RoundedCornerShape(18.dp), color = ext.glassSurface, border = BorderStroke(1.dp, ext.borderSubtle), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                DetailMetaRow("Volume", item.sourceLabel)
+                                DetailMetaRow("Location", item.fullPath)
+                                DetailMetaRow("Size", "${item.sizeLabel} (${item.sizeBytes} B)")
+                                DetailMetaRow("MIME Type", item.mimeType)
+                                DetailMetaRow("Permissions", if (item.isWritable) "Read / Write (${item.accessLabel})" else "Read-only (${item.accessLabel})")
+                                DetailMetaRow("Modified", item.modifiedDateFull)
+                                HorizontalDivider(color = ext.borderSubtle)
+                                Text("SHA-256 Digest", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(sha256, style = MonoSmallStyle.copy(fontSize = 10.5.sp), color = ext.emeraldPulse)
+                            }
+                        }
+                    }
+
+                    1 -> item {
+                        val json = """{
+  "name": "${item.name}",
+  "volume": "${item.sourceLabel}",
+  "kind": "${item.volumeKind.name}",
+  "path": "${item.fullPath}",
+  "size_bytes": ${item.sizeBytes},
+  "mime": "${item.mimeType}",
+  "writable": ${item.isWritable},
+  "modified": "${item.modifiedDateFull}",
+  "sha256": "$sha256"
+}"""
+                        Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, border = BorderStroke(1.dp, ext.emeraldPulse.copy(alpha = 0.4f)), modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                text = "Not linked to any Space yet. Tap Space above to organize non-destructively.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = json,
+                                style = MonoSmallStyle.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
+                                color = ext.emeraldPulse,
+                                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(16.dp),
                             )
+                        }
+                    }
+
+                    else -> item {
+                        if (connectedSpaces.isEmpty()) {
+                            Text("Not linked to any Space yet. Tap Space above to organize non-destructively.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 connectedSpaces.forEach { sp ->
-                                    val color = accentColorFor(sp.accentKind)
-                                    Surface(
-                                        onClick = { onOpenSpace(sp.id) },
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainer,
-                                        border = BorderStroke(1.dp, ext.borderSubtle),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Icon(spaceIconFor(sp.iconKey), contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
-                                            Text(sp.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
-                                        }
+                                    val c = accentColorFor(sp.accentKind)
+                                    Surface(onClick = { onOpenSpace(sp.id) }, shape = CircleShape, color = c.copy(alpha = 0.14f), border = BorderStroke(1.dp, c)) {
+                                        Text(sp.name, style = MaterialTheme.typography.labelMedium, color = c, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
                                     }
                                 }
                             }
@@ -337,11 +260,38 @@ fun FileDetailsScreen(
 }
 
 @Composable
-private fun RealTextEditorCard(
-    item: OrbynItem,
-    fileEngine: OrbynFileEngine,
-    onSave: (String) -> Unit,
+private fun DetailMetaRow(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MonoSmallStyle.copy(fontSize = 11.5.sp), color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+private fun IconActionPill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    tint: Color,
+    onClick: () -> Unit,
 ) {
+    val ext = OrbynThemeTokens.colors
+    val color = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = ext.glassSurface,
+        border = BorderStroke(1.dp, ext.borderSubtle),
+    ) {
+        IconButton(onClick = onClick, enabled = enabled) {
+            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun RealTextEditorCard(item: OrbynItem, fileEngine: OrbynFileEngine, onSave: (String) -> Unit) {
     val ext = OrbynThemeTokens.colors
     var content by remember(item.id, item.modifiedMillis) { mutableStateOf("") }
     var loading by remember(item.id, item.modifiedMillis) { mutableStateOf(true) }
@@ -349,74 +299,35 @@ private fun RealTextEditorCard(
 
     LaunchedEffect(item.id, item.modifiedMillis) {
         loading = true
-        content = withContext(Dispatchers.IO) {
-            runCatching { fileEngine.readTextContent(item) }.getOrDefault("Unable to read file contents.")
-        }
+        content = withContext(Dispatchers.IO) { runCatching { fileEngine.readTextContent(item) }.getOrDefault("Unable to read file.") }
         loading = false
     }
 
-    val lineCount = remember(content) { if (content.isEmpty()) 0 else content.lines().size }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ext.codeSurface,
-        border = BorderStroke(1.dp, ext.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLowest, border = BorderStroke(1.dp, ext.borderSubtle), modifier = Modifier.fillMaxWidth()) {
         Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(item.name, style = MonoSmallStyle, color = ext.cyanPulse, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("UTF-8 · $lineCount lines", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (isEditing) {
-                    TextButton(
-                        onClick = {
-                            onSave(content)
-                            isEditing = false
-                        },
-                    ) {
-                        Icon(Icons.Outlined.Save, contentDescription = null, tint = ext.success, modifier = Modifier.size(16.dp))
-                        Text("  Save", color = ext.success, style = MaterialTheme.typography.labelMedium)
-                    }
-                } else {
-                    TextButton(onClick = { isEditing = true }) {
-                        Icon(Icons.Outlined.Edit, contentDescription = null, tint = ext.cyanPulse, modifier = Modifier.size(16.dp))
-                        Text("  Edit", color = ext.cyanPulse, style = MaterialTheme.typography.labelMedium)
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("UTF-8 · ${content.lines().size} lines", style = MonoSmallStyle, color = ext.emeraldPulse)
+                if (item.isWritable) {
+                    if (isEditing) {
+                        TextButton(onClick = { onSave(content); isEditing = false }) {
+                            Icon(Icons.Outlined.Save, contentDescription = null, tint = ext.emeraldPulse, modifier = Modifier.size(16.dp))
+                            Text(" Save", color = ext.emeraldPulse)
+                        }
+                    } else {
+                        TextButton(onClick = { isEditing = true }) {
+                            Icon(Icons.Outlined.Edit, contentDescription = null, tint = ext.cyanPulse, modifier = Modifier.size(16.dp))
+                            Text(" Edit", color = ext.cyanPulse)
+                        }
                     }
                 }
             }
-            HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
+            HorizontalDivider(color = ext.borderSubtle)
             if (loading) {
-                Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ext.electricViolet, modifier = Modifier.size(28.dp))
-                }
+                Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ext.emeraldPulse) }
             } else if (isEditing) {
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    textStyle = MonoSmallStyle.copy(color = MaterialTheme.colorScheme.onSurface),
-                    minLines = 8,
-                    maxLines = 18,
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                )
+                OutlinedTextField(value = content, onValueChange = { content = it }, textStyle = MonoSmallStyle.copy(color = MaterialTheme.colorScheme.onSurface), minLines = 8, maxLines = 18, modifier = Modifier.fillMaxWidth().padding(12.dp))
             } else {
-                Text(
-                    text = content.ifEmpty { "(Empty file — tap Edit to write content)" },
-                    style = MonoSmallStyle.copy(lineHeight = MonoSmallStyle.lineHeight * 1.25f),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(14.dp),
-                )
+                Text(content.ifEmpty { "(Empty file)" }, style = MonoSmallStyle.copy(fontSize = 11.5.sp, lineHeight = 16.sp), color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(14.dp))
             }
         }
     }
@@ -439,19 +350,13 @@ private fun RealPdfPreviewCard(item: OrbynItem) {
                     item.contentUriString != null -> context.contentResolver.openFileDescriptor(Uri.parse(item.contentUriString), "r")
                     else -> null
                 }
-                if (pfd == null) error("Cannot open PDF file")
-                pfd.use { descriptor ->
-                    PdfRenderer(descriptor).use { renderer ->
+                if (pfd == null) error("Cannot open PDF")
+                pfd.use { d ->
+                    PdfRenderer(d).use { renderer ->
                         pageCount = renderer.pageCount
                         if (renderer.pageCount > 0) {
-                            val idx = pageIndex.coerceIn(0, renderer.pageCount - 1)
-                            renderer.openPage(idx).use { page ->
-                                val scale = 2
-                                val bmp = Bitmap.createBitmap(
-                                    (page.width * scale).coerceAtMost(1600),
-                                    (page.height * scale).coerceAtMost(2200),
-                                    Bitmap.Config.ARGB_8888,
-                                )
+                            renderer.openPage(pageIndex.coerceIn(0, renderer.pageCount - 1)).use { page ->
+                                val bmp = Bitmap.createBitmap((page.width * 2).coerceAtMost(1400), (page.height * 2).coerceAtMost(2000), Bitmap.Config.ARGB_8888)
                                 bmp.eraseColor(android.graphics.Color.WHITE)
                                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                 bitmap = bmp
@@ -459,48 +364,26 @@ private fun RealPdfPreviewCard(item: OrbynItem) {
                         }
                     }
                 }
-            }.onFailure { err ->
-                errorMsg = err.message ?: "Unable to render PDF"
-            }
+            }.onFailure { errorMsg = it.message ?: "Unable to render PDF" }
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, ext.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(item.name, style = MonoSmallStyle, color = ext.cobaltBlue, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    Surface(shape = RoundedCornerShape(18.dp), color = ext.glassSurface, border = BorderStroke(1.dp, ext.borderSubtle), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("PDF Viewer", style = MonoSmallStyle, color = ext.dangerRed)
                 if (pageCount > 0) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { if (pageIndex > 0) pageIndex-- }, enabled = pageIndex > 0) {
-                            Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous page")
-                        }
-                        Text("${pageIndex + 1} / $pageCount", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        IconButton(onClick = { if (pageIndex < pageCount - 1) pageIndex++ }, enabled = pageIndex < pageCount - 1) {
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = "Next page")
-                        }
+                        IconButton(onClick = { if (pageIndex > 0) pageIndex-- }, enabled = pageIndex > 0) { Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous") }
+                        Text("${pageIndex + 1}/$pageCount", style = MonoSmallStyle)
+                        IconButton(onClick = { if (pageIndex < pageCount - 1) pageIndex++ }, enabled = pageIndex < pageCount - 1) { Icon(Icons.Outlined.ChevronRight, contentDescription = "Next") }
                     }
                 }
             }
             when {
-                errorMsg != null -> Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                bitmap != null -> Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = "PDF page ${pageIndex + 1}",
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)),
-                )
-                else -> Box(modifier = Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ext.cobaltBlue)
-                }
+                errorMsg != null -> Text(errorMsg!!, color = ext.dangerRed, style = MaterialTheme.typography.bodySmall)
+                bitmap != null -> Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = "PDF page", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)))
+                else -> Box(modifier = Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ext.emeraldPulse) }
             }
         }
     }
@@ -511,55 +394,31 @@ private fun RealImagePreviewCard(item: OrbynItem) {
     val context = LocalContext.current
     val ext = OrbynThemeTokens.colors
     var bitmap by remember(item.id, item.modifiedMillis) { mutableStateOf<Bitmap?>(null) }
-    var dimensions by remember(item.id) { mutableStateOf("Loading…") }
+    var dims by remember(item.id) { mutableStateOf("Decoding…") }
 
     LaunchedEffect(item.id, item.modifiedMillis) {
         withContext(Dispatchers.IO) {
             runCatching {
-                fun openStream() = when {
-                    item.absolutePath != null -> File(item.absolutePath).inputStream()
-                    item.contentUriString != null -> context.contentResolver.openInputStream(Uri.parse(item.contentUriString))
-                    else -> null
-                }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                openStream()?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                dimensions = "${bounds.outWidth} × ${bounds.outHeight}"
-
-                val sample = calculateInSampleSize(bounds.outWidth, bounds.outHeight, 1280, 1280)
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                openStream()?.use { bitmap = BitmapFactory.decodeStream(it, null, opts) }
-            }.onFailure {
-                dimensions = "Unable to decode"
-            }
+                fun open() = if (item.absolutePath != null) File(item.absolutePath).inputStream() else item.contentUriString?.let { context.contentResolver.openInputStream(Uri.parse(it)) }
+                val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                open()?.use { BitmapFactory.decodeStream(it, null, b) }
+                dims = "${b.outWidth} × ${b.outHeight}"
+                val opts = BitmapFactory.Options().apply { inSampleSize = calculateInSampleSize(b.outWidth, b.outHeight, 1280, 1280) }
+                open()?.use { bitmap = BitmapFactory.decodeStream(it, null, opts) }
+            }.onFailure { dims = "Decode failed" }
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, ext.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    Surface(shape = RoundedCornerShape(18.dp), color = ext.glassSurface, border = BorderStroke(1.dp, ext.borderSubtle), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (bitmap != null) {
-                Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(ext.codeSurface),
-                )
+                Image(bitmap = bitmap!!.asImageBitmap(), contentDescription = item.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest))
             } else {
-                Box(modifier = Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = ext.cyanPulse)
-                }
+                Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = ext.emeraldPulse) }
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(item.extension, style = MonoSmallStyle, color = ext.cyanPulse)
-                Text(dimensions, style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(item.extension, style = MonoSmallStyle, color = ext.emeraldPulse)
+                Text(dims, style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -578,23 +437,15 @@ private fun RealAudioPlayerCard(item: OrbynItem) {
     DisposableEffect(item.id) {
         val mp = MediaPlayer()
         runCatching {
-            when {
-                item.absolutePath != null -> mp.setDataSource(item.absolutePath)
-                item.contentUriString != null -> mp.setDataSource(context, Uri.parse(item.contentUriString))
-                else -> error("No audio source")
-            }
+            if (item.absolutePath != null) mp.setDataSource(item.absolutePath)
+            else if (item.contentUriString != null) mp.setDataSource(context, Uri.parse(item.contentUriString))
+            else error("No audio source")
             mp.prepare()
             durationMs = mp.duration.coerceAtLeast(1)
             mp.setOnCompletionListener { isPlaying = false; positionMs = 0 }
             player = mp
-        }.onFailure { err ->
-            errorMsg = err.message ?: "Cannot decode audio"
-            mp.release()
-        }
-        onDispose {
-            runCatching { mp.stop() }
-            runCatching { mp.release() }
-        }
+        }.onFailure { errorMsg = it.message ?: "Cannot decode audio"; mp.release() }
+        onDispose { runCatching { mp.stop() }; runCatching { mp.release() } }
     }
 
     LaunchedEffect(isPlaying, player) {
@@ -604,57 +455,25 @@ private fun RealAudioPlayerCard(item: OrbynItem) {
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, ext.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Surface(shape = RoundedCornerShape(18.dp), color = ext.glassSurface, border = BorderStroke(1.dp, ext.borderSubtle), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(item.name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text("${formatMs(positionMs)} / ${formatMs(durationMs)}", style = MonoSmallStyle, color = ext.cyanPulse)
+                Text("Audio Playback", style = MaterialTheme.typography.titleSmall, color = ext.cyanPulse)
+                Text("${formatMs(positionMs)} / ${formatMs(durationMs)}", style = MonoSmallStyle)
             }
             if (errorMsg != null) {
-                Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text(errorMsg!!, color = ext.dangerRed, style = MaterialTheme.typography.bodySmall)
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(ext.electricViolet)
-                            .clickable {
-                                val mp = player ?: return@clickable
-                                if (mp.isPlaying) {
-                                    mp.pause()
-                                    isPlaying = false
-                                } else {
-                                    mp.start()
-                                    isPlaying = true
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = stringResource(R.string.cd_play_pause),
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp),
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IconButton(onClick = {
+                        val mp = player ?: return@IconButton
+                        if (mp.isPlaying) { mp.pause(); isPlaying = false } else { mp.start(); isPlaying = true }
+                    }) {
+                        Icon(if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = "Play or pause", tint = ext.emeraldPulse, modifier = Modifier.size(28.dp))
                     }
                     Slider(
                         value = if (durationMs > 0) positionMs.toFloat() / durationMs.toFloat() else 0f,
-                        onValueChange = { frac ->
-                            val target = (frac * durationMs).toInt()
-                            positionMs = target
-                            runCatching { player?.seekTo(target) }
-                        },
+                        onValueChange = { f -> val t = (f * durationMs).toInt(); positionMs = t; runCatching { player?.seekTo(t) } },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -667,102 +486,59 @@ private fun RealAudioPlayerCard(item: OrbynItem) {
 private fun RealVideoInfoCard(item: OrbynItem, onOpenExternal: () -> Unit) {
     val context = LocalContext.current
     val ext = OrbynThemeTokens.colors
-    var metaText by remember(item.id) { mutableStateOf("Reading video metadata…") }
+    var meta by remember(item.id) { mutableStateOf("Reading video metadata…") }
 
     LaunchedEffect(item.id) {
-        metaText = withContext(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
+        meta = withContext(Dispatchers.IO) {
+            val r = MediaMetadataRetriever()
             runCatching {
-                when {
-                    item.absolutePath != null -> retriever.setDataSource(item.absolutePath)
-                    item.contentUriString != null -> retriever.setDataSource(context, Uri.parse(item.contentUriString))
-                }
-                val dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) ?: "?"
-                val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT) ?: "?"
-                "${w} × ${h} · ${formatMs(dur.toInt())}"
-            }.getOrDefault("Video file · ${item.sizeLabel}").also {
-                runCatching { retriever.release() }
-            }
+                if (item.absolutePath != null) r.setDataSource(item.absolutePath)
+                else if (item.contentUriString != null) r.setDataSource(context, Uri.parse(item.contentUriString))
+                val dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) ?: "?"
+                val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT) ?: "?"
+                "$w × $h · ${formatMs(dur.toInt())}"
+            }.getOrDefault("Video · ${item.sizeLabel}").also { runCatching { r.release() } }
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, ext.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+    Surface(shape = RoundedCornerShape(18.dp), color = ext.glassSurface, border = BorderStroke(1.dp, ext.borderSubtle), modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(item.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                Text(metaText, style = MonoSmallStyle, color = ext.cyanPulse)
+                Text("Video File", style = MaterialTheme.typography.titleSmall)
+                Text(meta, style = MonoSmallStyle, color = ext.cyanPulse)
             }
-            Button(
-                onClick = onOpenExternal,
-                colors = ButtonDefaults.buttonColors(containerColor = ext.electricViolet),
-            ) {
-                Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Text(" Play", color = Color.White)
-            }
+            Button(onClick = onOpenExternal, colors = ButtonDefaults.buttonColors(containerColor = ext.emeraldPulse, contentColor = Color(0xFF031B11))) { Text("Play") }
         }
     }
 }
 
 @Composable
-private fun RealZipArchiveCard(
-    item: OrbynItem,
-    fileEngine: OrbynFileEngine,
-    onExtract: () -> Unit,
-) {
+private fun RealZipArchiveCard(item: OrbynItem, fileEngine: OrbynFileEngine, onExtract: () -> Unit) {
     val ext = OrbynThemeTokens.colors
     var entries by remember(item.id) { mutableStateOf<List<Pair<String, Long>>>(emptyList()) }
     var loading by remember(item.id) { mutableStateOf(true) }
 
     LaunchedEffect(item.id) {
         loading = true
-        entries = withContext(Dispatchers.IO) {
-            runCatching { fileEngine.listZipEntries(item) }.getOrDefault(emptyList())
-        }
+        entries = withContext(Dispatchers.IO) { runCatching { fileEngine.listZipEntries(item) }.getOrDefault(emptyList()) }
         loading = false
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, ext.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Surface(shape = RoundedCornerShape(18.dp), color = ext.glassSurface, border = BorderStroke(1.dp, ext.borderSubtle), modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("ZIP Archive", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                    Text("${entries.size} entries", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Button(
-                    onClick = onExtract,
-                    colors = ButtonDefaults.buttonColors(containerColor = ext.electricViolet),
-                ) {
-                    Icon(Icons.Outlined.Unarchive, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Text(" Extract", color = Color.White)
+                Text("ZIP Archive (${entries.size})", style = MaterialTheme.typography.titleSmall, color = ext.amberWarning)
+                Button(onClick = onExtract, colors = ButtonDefaults.buttonColors(containerColor = ext.amberWarning, contentColor = Color(0xFF1A1000))) {
+                    Icon(Icons.Outlined.Unarchive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(" Extract")
                 }
             }
-            HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
-            if (loading) {
-                CircularProgressIndicator(color = ext.cyanPulse, modifier = Modifier.size(24.dp))
-            } else {
-                entries.take(12).forEach { (name, size) ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(name, style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text(OrbynFileEngine.formatFileSize(size), style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                if (entries.size > 12) {
-                    Text("… and ${entries.size - 12} more entries", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (loading) CircularProgressIndicator(color = ext.emeraldPulse, modifier = Modifier.size(22.dp))
+            else entries.take(15).forEach { (name, size) ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(name, style = MonoSmallStyle, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(OrbynFileEngine.formatFileSize(size), style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -772,69 +548,28 @@ private fun RealZipArchiveCard(
 @Composable
 private fun RealGenericPreviewCard(item: OrbynItem, onOpenExternal: () -> Unit) {
     val ext = OrbynThemeTokens.colors
-    val (icon, tint) = itemVisualStyle(item)
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, ext.borderSubtle),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    val (icon, tint) = fileTypeVisuals(item)
+    Surface(shape = RoundedCornerShape(18.dp), color = ext.glassSurface, border = BorderStroke(1.dp, ext.borderSubtle), modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(34.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(item.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(item.mimeType, style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = onOpenExternal, colors = ButtonDefaults.buttonColors(containerColor = ext.electricViolet)) {
-                Text("Open", color = Color.White)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailActionButton(
-    label: String,
-    icon: ImageVector,
-    tint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, OrbynThemeTokens.colors.borderSubtle),
-        modifier = modifier,
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
+            Button(onClick = onOpenExternal, colors = ButtonDefaults.buttonColors(containerColor = ext.emeraldPulse, contentColor = Color(0xFF031B11))) { Text("Open") }
         }
     }
 }
 
 private fun formatMs(ms: Int): String {
-    val totalSec = (ms / 1000).coerceAtLeast(0)
-    return String.format(Locale.US, "%02d:%02d", totalSec / 60, totalSec % 60)
+    val sec = (ms / 1000).coerceAtLeast(0)
+    return String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60)
 }
 
-private fun calculateInSampleSize(width: Int, height: Int, reqWidth: Int, reqHeight: Int): Int {
-    var inSampleSize = 1
-    if (height > reqHeight || width > reqWidth) {
-        val halfH = height / 2
-        val halfW = width / 2
-        while (halfH / inSampleSize >= reqHeight && halfW / inSampleSize >= reqWidth) {
-            inSampleSize *= 2
-        }
+private fun calculateInSampleSize(w: Int, h: Int, reqW: Int, reqH: Int): Int {
+    var s = 1
+    if (h > reqH || w > reqW) {
+        while ((h / 2) / s >= reqH && (w / 2) / s >= reqW) s *= 2
     }
-    return inSampleSize
+    return s
 }

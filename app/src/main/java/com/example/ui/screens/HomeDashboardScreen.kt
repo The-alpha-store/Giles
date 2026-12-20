@@ -2,7 +2,8 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,61 +15,57 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.CreateNewFolder
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.FolderZip
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Terminal
-import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material.icons.outlined.Workspaces
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
+import androidx.compose.ui.unit.sp
 import com.example.data.DuplicateSet
 import com.example.data.FileCategory
 import com.example.data.OrbynDataState
 import com.example.data.OrbynFileEngine
 import com.example.data.OrbynItem
-import com.example.data.OrbynSpace
+import com.example.data.StorageVolumeInfo
+import com.example.data.StorageVolumeKind
+import com.example.ui.components.ArcGaugeCard
+import com.example.ui.components.DotMatrixDistributionChart
 import com.example.ui.components.OrbynFileRow
 import com.example.ui.components.accentColorFor
-import com.example.ui.components.spaceIconFor
 import com.example.ui.theme.MonoSmallStyle
 import com.example.ui.theme.OrbynThemeTokens
 import java.util.Calendar
@@ -78,14 +75,17 @@ import java.util.Locale
 fun HomeDashboardScreen(
     dataState: OrbynDataState,
     onOpenSearch: () -> Unit,
-    onOpenExplorerRoot: () -> Unit,
-    onOpenMountedFolder: () -> Unit,
-    onMountSafFolder: () -> Unit,
-    onOpenCategory: (FileCategory) -> Unit,
+    onOpenVolume: (StorageVolumeInfo) -> Unit,
+    onOpenVolumesHub: () -> Unit,
     onOpenSpaces: () -> Unit,
     onOpenSpace: (String) -> Unit,
+    onOpenTimeline: () -> Unit,
+    onOpenConsole: () -> Unit,
+    onOpenCategory: (FileCategory) -> Unit,
     onOpenFile: (OrbynItem) -> Unit,
     onFileMoreClick: (OrbynItem) -> Unit,
+    onGrantAllFilesAccess: () -> Unit,
+    onMountSafFolder: () -> Unit,
     onQuickCreateFolder: () -> Unit,
     onQuickPickPhotos: () -> Unit,
     onQuickImport: () -> Unit,
@@ -95,274 +95,437 @@ fun HomeDashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val ext = OrbynThemeTokens.colors
-    var showDuplicateDialog by remember { mutableStateOf(false) }
-
+    val recentFiles = remember(dataState.indexedItems) {
+        dataState.indexedItems.filter { !it.isFolder }.sortedByDescending { it.modifiedMillis }.take(6)
+    }
+    val internalVol = remember(dataState.volumes) {
+        dataState.volumes.firstOrNull { it.kind == StorageVolumeKind.INTERNAL }
+    }
+    val sdVol = remember(dataState.volumes) {
+        dataState.volumes.firstOrNull { it.kind == StorageVolumeKind.SD_CARD || it.kind == StorageVolumeKind.USB }
+    }
+    val vaultVol = remember(dataState.volumes) {
+        dataState.volumes.firstOrNull { it.kind == StorageVolumeKind.VAULT }
+    }
     val greeting = remember(dataState.userName) {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val part = when {
-            hour < 12 -> "Good morning"
-            hour < 17 -> "Good afternoon"
+        val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val salutation = when {
+            h < 12 -> "Good morning"
+            h < 18 -> "Good afternoon"
             else -> "Good evening"
         }
-        "$part, ${dataState.userName}"
+        "$salutation, ${dataState.userName}"
     }
-
-    val recentFiles = remember(dataState.items) {
-        dataState.items
-            .filter { !it.isFolder }
-            .sortedByDescending { it.modifiedMillis }
-            .take(5)
-    }
-    val recentSpaces = remember(dataState.spaces) { dataState.spaces.take(2) }
-
-    // Real category counts from indexed files
-    val categoryCounts = remember(dataState.items) {
-        val files = dataState.items.filter { !it.isFolder }
-        FileCategory.entries.associateWith { cat -> files.count { it.category == cat } }
-    }
-
-    val totalIdx = dataState.storage.totalIndexedBytes.coerceAtLeast(1L).toFloat()
-    val mediaWeight = (dataState.storage.mediaBytes / totalIdx).coerceIn(0f, 1f)
-    val docsWeight = (dataState.storage.docsBytes / totalIdx).coerceIn(0f, 1f)
-    val otherWeight = (dataState.storage.otherBytes / totalIdx).coerceIn(0f, 1f)
-    val barEmpty = (1f - (mediaWeight + docsWeight + otherWeight)).coerceAtLeast(0.01f)
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .widthIn(max = 720.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Greeting & Real Index Status
+            // Greeting + live index line
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "${dataState.volumes.size} volumes detected · ${dataState.indexedFileCount} indexed files · ${String.format(Locale.US, "%.1f GB free", dataState.storage.deviceFreeGb)}",
+                        style = MonoSmallStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // Glass search pill + console shortcut
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        onClick = onOpenSearch,
+                        shape = RoundedCornerShape(16.dp),
+                        color = ext.glassSurface,
+                        border = BorderStroke(1.dp, ext.borderSubtle),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .testTag("home_search_bar"),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Outlined.Search, contentDescription = null, tint = ext.emeraldPulse, modifier = Modifier.size(20.dp))
+                            Text(
+                                text = "Search files, SD card, spaces…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onOpenConsole,
+                        shape = RoundedCornerShape(16.dp),
+                        color = ext.emeraldPulse.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, ext.emeraldPulse.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .testTag("home_console_button"),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Terminal, contentDescription = "Open storage console", tint = ext.emeraldPulse, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }
+            }
+
+            // Underlined section strip inspired by AgentOS
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    HeaderTab("Overview", true) {}
+                    HeaderTab("Spaces", false, onOpenSpaces)
+                    HeaderTab("Volumes", false, onOpenVolumesHub)
+                    HeaderTab("Timeline", false, onOpenTimeline)
+                    HeaderTab("Console", false, onOpenConsole)
+                }
+            }
+
+            // All Files Access CTA when not yet granted
+            if (!dataState.permissionStatus.hasAllFilesAccess) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ext.amberWarning.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, ext.amberWarning.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth().testTag("all_files_permission_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Outlined.Security, contentDescription = null, tint = ext.amberWarning, modifier = Modifier.size(22.dp))
+                                Text(
+                                    "Unlock Full Device & SD Card Access",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Text(
+                                "Enable All Files Access to read, edit, move, zip, and delete files across /storage/emulated/0 and removable SD cards directly.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onGrantAllFilesAccess,
+                                    colors = ButtonDefaults.buttonColors(containerColor = ext.amberWarning, contentColor = Color(0xFF1A1000)),
+                                    modifier = Modifier.weight(1f).testTag("grant_all_files_button"),
+                                ) { Text("Grant Access") }
+                                Button(
+                                    onClick = onMountSafFolder,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface),
+                                    modifier = Modifier.weight(1f),
+                                ) { Text("Mount SAF") }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3 Side-by-Side Arc Gauges (Internal, SD Card / Vault, Indexed)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ArcGaugeCard(
+                        title = "Internal",
+                        primaryValue = "${dataState.storage.usedPercent}%",
+                        subtitle = String.format(Locale.US, "%.1f GB free", dataState.storage.deviceFreeGb),
+                        progress = dataState.storage.usedPercent / 100f,
+                        accent = if (dataState.storage.usedPercent > 88) ext.amberWarning else ext.emeraldPulse,
+                        onClick = { internalVol?.let(onOpenVolume) ?: onOpenVolumesHub() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ArcGaugeCard(
+                        title = if (sdVol != null) "SD Card" else "SAF / Ext",
+                        primaryValue = if (sdVol != null && sdVol.totalBytes > 0L) "${sdVol.usedPercent}%" else "${dataState.safFolders.size}",
+                        subtitle = when {
+                            sdVol != null -> OrbynFileEngine.formatFileSize(sdVol.freeBytes) + " free"
+                            else -> "Tap to mount"
+                        },
+                        progress = if (sdVol != null && sdVol.totalBytes > 0L) sdVol.usedPercent / 100f else (dataState.safFolders.size.coerceAtMost(4) / 4f),
+                        accent = ext.cyanPulse,
+                        onClick = { if (sdVol != null) onOpenVolume(sdVol) else onMountSafFolder() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ArcGaugeCard(
+                        title = "Indexed",
+                        primaryValue = "${dataState.indexedFileCount}",
+                        subtitle = OrbynFileEngine.formatFileSize(dataState.storage.totalIndexedBytes),
+                        progress = (dataState.indexedFileCount / 500f).coerceIn(0.08f, 1f),
+                        accent = ext.electricViolet,
+                        onClick = { vaultVol?.let(onOpenVolume) ?: onOpenVolumesHub() },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            // Dot-Matrix Category Distribution Chart Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = ext.glassSurface,
+                    border = BorderStroke(1.dp, ext.borderSubtle),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column {
+                                Text(
+                                    "Storage Distribution",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    "Live indexed count across ${dataState.volumes.size} volumes",
+                                    style = MonoSmallStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (dataState.isScanning) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = ext.emeraldPulse)
+                            } else {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = ext.emeraldPulse.copy(alpha = 0.14f),
+                                ) {
+                                    Text(
+                                        "${dataState.indexedFileCount} files",
+                                        style = MonoSmallStyle.copy(fontSize = 10.sp),
+                                        color = ext.emeraldPulse,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        DotMatrixDistributionChart(distribution = dataState.categoryDistribution)
+                    }
+                }
+            }
+
+            // Quick Actions Row
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    QuickActionTile("Folder", Icons.Outlined.CreateNewFolder, ext.amberWarning, onQuickCreateFolder)
+                    QuickActionTile("Photos", Icons.Outlined.PhotoLibrary, ext.emeraldPulse, onQuickPickPhotos)
+                    QuickActionTile("Import", Icons.Outlined.UploadFile, ext.cyanPulse, onQuickImport)
+                    QuickActionTile("SD / SAF", Icons.Outlined.SdStorage, ext.cobaltBlue, onMountSafFolder)
+                    QuickActionTile("Space", Icons.Outlined.Workspaces, ext.electricViolet, onQuickNewSpace)
+                }
+            }
+
+            // Spaces Deck
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = greeting,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (dataState.isScanning) {
-                                "Scanning device storage…"
-                            } else {
-                                "${dataState.indexedFileCount} files indexed · ${dataState.safFolders.size} SAF mounted"
-                            },
-                            style = MonoSmallStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, ext.borderSubtle),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Text("Spaces", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    TextButton(onClick = onOpenSpaces) { Text("View all", color = ext.emeraldPulse) }
+                }
+            }
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    dataState.spaces.forEach { sp ->
+                        val accent = accentColorFor(sp.accentKind)
+                        Surface(
+                            onClick = { onOpenSpace(sp.id) },
+                            shape = RoundedCornerShape(18.dp),
+                            color = ext.glassSurface,
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                            modifier = Modifier.width(172.dp),
                         ) {
-                            Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = ext.success, modifier = Modifier.size(14.dp))
-                            Text(stringResource(R.string.saf_badge), style = MaterialTheme.typography.labelSmall, color = ext.success)
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(accent.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Outlined.AutoAwesomeMosaic, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                    }
+                                    Text(sp.shortName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Text(
+                                    "${sp.linkedItemIds.size} linked · ${sp.notes.size} notes",
+                                    style = MonoSmallStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Global Search Bar Trigger
+            // SHA-256 Duplicate Review Card
             item {
                 Surface(
-                    onClick = onOpenSearch,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, ext.borderSubtle),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("home_search_bar"),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(Icons.Outlined.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                        Text(
-                            text = stringResource(R.string.search_placeholder_home),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(Icons.Outlined.Terminal, contentDescription = null, tint = ext.cyanPulse, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
-            // Real Storage Overview Card
-            item {
-                val st = dataState.storage
-                Surface(
-                    onClick = onOpenExplorerRoot,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, ext.borderSubtle),
+                    shape = RoundedCornerShape(18.dp),
+                    color = ext.glassSurface,
+                    border = BorderStroke(1.dp, if (dataState.duplicates.isNotEmpty()) ext.amberWarning.copy(alpha = 0.45f) else ext.borderSubtle),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(Icons.Outlined.Smartphone, contentDescription = null, tint = ext.cyanPulse, modifier = Modifier.size(22.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.CleaningServices, contentDescription = null, tint = ext.amberWarning, modifier = Modifier.size(20.dp))
                                 Column {
-                                    Text("Device Storage", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("Duplicate Cleaner (SHA-256)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                                     Text(
-                                        text = String.format(Locale.US, "%.1f GB used of %.1f GB", st.deviceUsedGb, st.deviceTotalGb),
+                                        if (dataState.duplicates.isEmpty()) "Verify exact byte-identical files" else "${dataState.totalDuplicateCount} duplicate(s) · ${OrbynFileEngine.formatFileSize(dataState.totalReclaimableBytes)} reclaimable",
                                         style = MonoSmallStyle,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
-                            Text("${st.usedPercent}%", style = MaterialTheme.typography.labelLarge, color = ext.cyanPulse)
+                            Button(
+                                onClick = onScanDuplicates,
+                                colors = ButtonDefaults.buttonColors(containerColor = ext.emeraldPulse.copy(alpha = 0.16f), contentColor = ext.emeraldPulse),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) { Text(if (dataState.isScanning) "…" else "Scan") }
                         }
-
-                        // Real Workspace Breakdown Bar
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(10.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            if (mediaWeight > 0f) Box(Modifier.weight(mediaWeight.coerceAtLeast(0.02f)).height(10.dp).background(ext.electricViolet))
-                            if (docsWeight > 0f) Box(Modifier.weight(docsWeight.coerceAtLeast(0.02f)).height(10.dp).background(ext.cobaltBlue))
-                            if (otherWeight > 0f) Box(Modifier.weight(otherWeight.coerceAtLeast(0.02f)).height(10.dp).background(ext.cyanPulse))
-                            Spacer(Modifier.weight(barEmpty))
-                        }
-
-                        Text(
-                            text = "Indexed workspace: ${OrbynFileEngine.formatFileSize(st.totalIndexedBytes)} · Free on device: ${String.format(Locale.US, "%.1f GB", st.deviceFreeGb)}",
-                            style = MonoSmallStyle,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-
-                        HorizontalDivider(thickness = 1.dp, color = ext.borderSubtle)
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { if (dataState.safFolders.isEmpty()) onMountSafFolder() else onOpenMountedFolder() }
-                                .padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = ext.cobaltBlue, modifier = Modifier.size(18.dp))
+                        dataState.duplicates.take(2).forEach { set ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(
-                                    text = if (dataState.safFolders.isEmpty()) "Mount external folder (SAF)" else dataState.safFolders.first().displayName,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    "${set.items.first().name} (${set.items.size}×)",
+                                    style = MonoSmallStyle,
                                     color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                            }
-                            Text(
-                                text = if (dataState.safFolders.isEmpty()) "Connect" else "${dataState.safFolders.size} mounted",
-                                style = MonoSmallStyle,
-                                color = ext.cyanPulse,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Quick Actions (all real!)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.section_quick_actions).uppercase(Locale.US), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        QuickActionTile("Folder", Icons.Outlined.CreateNewFolder, ext.electricViolet, onQuickCreateFolder, Modifier.weight(1f))
-                        QuickActionTile("Photos", Icons.Outlined.PhotoLibrary, ext.cobaltBlue, onQuickPickPhotos, Modifier.weight(1f))
-                        QuickActionTile("Import", Icons.Outlined.Download, ext.cyanPulse, onQuickImport, Modifier.weight(1f))
-                        QuickActionTile("Space", Icons.Outlined.Workspaces, ext.electricViolet, onQuickNewSpace, Modifier.weight(1f))
-                    }
-                }
-            }
-
-            // Real Categories Grid
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.section_categories).uppercase(Locale.US), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CategoryCard("Downloads", categoryCounts[FileCategory.DOWNLOADS] ?: 0, Icons.Outlined.FolderZip, ext.cobaltBlue, { onOpenCategory(FileCategory.DOWNLOADS) }, Modifier.weight(1f))
-                        CategoryCard("Documents", categoryCounts[FileCategory.DOCUMENTS] ?: 0, Icons.Outlined.Description, ext.electricViolet, { onOpenCategory(FileCategory.DOCUMENTS) }, Modifier.weight(1f))
-                        CategoryCard("Images", categoryCounts[FileCategory.IMAGES] ?: 0, Icons.Outlined.Image, ext.cyanPulse, { onOpenCategory(FileCategory.IMAGES) }, Modifier.weight(1f))
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CategoryCard("Videos", categoryCounts[FileCategory.VIDEOS] ?: 0, Icons.Outlined.Movie, ext.electricViolet, { onOpenCategory(FileCategory.VIDEOS) }, Modifier.weight(1f))
-                        CategoryCard("Audio", categoryCounts[FileCategory.AUDIO] ?: 0, Icons.Outlined.GraphicEq, ext.cobaltBlue, { onOpenCategory(FileCategory.AUDIO) }, Modifier.weight(1f))
-                        CategoryCard("Archives", categoryCounts[FileCategory.ARCHIVES] ?: 0, Icons.Outlined.Archive, ext.cyanPulse, { onOpenCategory(FileCategory.ARCHIVES) }, Modifier.weight(1f))
-                    }
-                }
-            }
-
-            // Recent Spaces from SQLite
-            if (recentSpaces.isNotEmpty()) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.section_recent_spaces).uppercase(Locale.US), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                text = "View all",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ext.cyanPulse,
-                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpenSpaces).padding(horizontal = 6.dp, vertical = 4.dp),
-                            )
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            recentSpaces.forEach { space ->
-                                val preview = when {
-                                    space.linkedItemIds.isNotEmpty() -> dataState.items.firstOrNull { it.id == space.linkedItemIds.first() }?.name ?: "${space.linkedItemIds.size} linked"
-                                    space.notes.isNotEmpty() -> space.notes.first().title
-                                    else -> space.tags.firstOrNull() ?: "Empty Space"
+                                TextButton(onClick = { onCleanDuplicateSet(set) }) {
+                                    Text("Clean", color = ext.amberWarning)
                                 }
-                                HomeSpaceCard(space, preview, { onOpenSpace(space.id) }, Modifier.weight(1f))
                             }
                         }
                     }
                 }
             }
 
-            // Real Recent Files
+            // Category Quick Filters
             item {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.section_recent_files).uppercase(Locale.US), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("By modified date", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        FileCategory.DOWNLOADS,
+                        FileCategory.DOCUMENTS,
+                        FileCategory.IMAGES,
+                        FileCategory.VIDEOS,
+                        FileCategory.AUDIO,
+                        FileCategory.ARCHIVES,
+                        FileCategory.APKS,
+                    ).forEach { cat ->
+                        val count = dataState.indexedItems.count { !it.isFolder && it.category == cat }
+                        Surface(
+                            onClick = { onOpenCategory(cat) },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, ext.borderSubtle),
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(cat.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                                Text(count.toString(), style = MonoSmallStyle.copy(fontSize = 10.sp), color = ext.emeraldPulse)
+                            }
+                        }
+                    }
                 }
+            }
+
+            // Recent Files
+            item {
+                Text("Recent files", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             }
 
             if (recentFiles.isEmpty()) {
                 item {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(16.dp),
+                        color = ext.glassSurface,
                         border = BorderStroke(1.dp, ext.borderSubtle),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("No files indexed yet", style = MaterialTheme.typography.titleMedium)
-                            Text("Tap Import or Photos above to add real files to your device workspace.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = ext.emeraldPulse, modifier = Modifier.size(32.dp))
+                            Text("No indexed files yet", style = MaterialTheme.typography.titleSmall)
+                            Text("Grant All Files Access or import files to populate your workspace.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -370,160 +533,74 @@ fun HomeDashboardScreen(
                 items(recentFiles, key = { it.id }) { file ->
                     OrbynFileRow(
                         item = file,
-                        subtitle = "${file.sizeLabel} · ${file.modifiedLabel} · ${file.sourceLabel}",
                         onClick = { onOpenFile(file) },
                         onMoreClick = { onFileMoreClick(file) },
                     )
                 }
             }
-
-            // Real SHA-256 Duplicate Detector Card
-            item {
-                val dupCount = dataState.totalDuplicateCount
-                val reclaim = OrbynFileEngine.formatFileSize(dataState.totalReclaimableBytes)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, ext.borderSubtle),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CleaningServices,
-                            contentDescription = null,
-                            tint = if (dupCount > 0) ext.warning else ext.success,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (dupCount > 0) "$dupCount duplicate files found" else "No duplicate files detected",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = if (dupCount > 0) "$reclaim reclaimable (SHA-256 verified)" else "Tap Scan to verify local files",
-                                style = MonoSmallStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Surface(
-                            onClick = { if (dupCount > 0) showDuplicateDialog = true else onScanDuplicates() },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        ) {
-                            Text(
-                                text = if (dupCount > 0) "Review" else "Scan",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            )
-                        }
-                    }
-                }
-            }
         }
-    }
-
-    if (showDuplicateDialog && dataState.duplicates.isNotEmpty()) {
-        val firstSet = dataState.duplicates.first()
-        AlertDialog(
-            onDismissRequest = { showDuplicateDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            title = { Text("Byte-identical duplicates", style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "SHA-256: ${firstSet.hash.take(16)}… · Keeping oldest original (${firstSet.items.first().name}).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    firstSet.items.forEachIndexed { idx, dupItem ->
-                        Text(
-                            text = if (idx == 0) "KEEP · ${dupItem.name}" else "DELETE · ${dupItem.name}",
-                            style = MonoSmallStyle,
-                            color = if (idx == 0) ext.success else MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDuplicateDialog = false
-                        onCleanDuplicateSet(firstSet)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ext.electricViolet),
-                ) {
-                    Text("Clean ${OrbynFileEngine.formatFileSize(firstSet.reclaimableBytes)}", color = Color.White)
-                }
-            },
-            dismissButton = { TextButton(onClick = { showDuplicateDialog = false }) { Text("Cancel") } },
-        )
     }
 }
 
 @Composable
-private fun QuickActionTile(label: String, icon: ImageVector, tint: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun HeaderTab(label: String, active: Boolean, onClick: () -> Unit) {
+    val ext = OrbynThemeTokens.colors
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, OrbynThemeTokens.colors.borderSubtle),
-        modifier = modifier,
+        color = Color.Transparent,
+        modifier = Modifier.minimumInteractiveComponentSize(),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp),
+            modifier = Modifier.padding(vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Box(
+                modifier = Modifier
+                    .width(if (active) 36.dp else 0.dp)
+                    .height(2.5.dp)
+                    .clip(CircleShape)
+                    .background(if (active) ext.emeraldPulse else Color.Transparent),
+            )
         }
     }
 }
 
 @Composable
-private fun CategoryCard(title: String, count: Int, icon: ImageVector, tint: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, OrbynThemeTokens.colors.borderSubtle),
-        modifier = modifier,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$count", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun HomeSpaceCard(space: OrbynSpace, previewName: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val color = accentColorFor(space.accentKind)
+private fun QuickActionTile(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val ext = OrbynThemeTokens.colors
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, OrbynThemeTokens.colors.borderSubtle),
-        modifier = modifier.height(104.dp),
+        color = ext.glassSurface,
+        border = BorderStroke(1.dp, ext.borderSubtle),
+        modifier = Modifier.width(84.dp),
     ) {
-        Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Icon(spaceIconFor(space.iconKey), contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
-                Text("${space.linkedItemIds.size}", style = MonoSmallStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(tint.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(space.shortName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(previewName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
         }
     }
 }

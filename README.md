@@ -1,16 +1,17 @@
 # ORBYN
 
-Dark-first Material 3 Android file manager and universal digital workspace built with Kotlin, Jetpack Compose, Navigation Compose, and SQLite.
+Obsidian Emerald Material 3 Android file manager and universal storage workspace built with Kotlin, Jetpack Compose, Navigation Compose, and SQLite.
 
 ## Features
 
-- **Home Dashboard**: Real `StatFs` device storage metrics, indexed file & category counts, quick actions (New Folder, Photo Picker, Import Files, New Space), recent files, and real SHA-256 duplicate scanning & cleanup.
-- **File Explorer**: App-private internal storage plus user-mounted Storage Access Framework (`OpenDocumentTree`) folders, breadcrumbs, list/grid toggle, sorting, type/hidden filters, multi-select delete, real ZIP compression & extraction (with Zip-Slip protection), copy/move/rename/delete, and create text/code files.
-- **File Details & Preview**: Native `PdfRenderer` multi-page PDF viewer, sampled `BitmapFactory` image viewer with dimensions, real `MediaPlayer` audio player with seek bar, editable UTF-8 text/code editor with save, `MediaMetadataRetriever` video metadata, ZIP archive entry list & extract, async SHA-256 checksum, bookmarks, and Space links.
-- **Spaces (Workspaces)**: SQLite-backed collections across folders with Space notes, create/delete Spaces, non-destructive linking/unlinking, and interactive Knowledge Graph.
-- **Universal Search**: Timed real search across local files (with full-text snippets), Spaces, and mounted SAF trees, supporting operators (`modified:last-week`, `type:pdf`, `type:md`, `size:>1mb`) and keyword expansion.
-- **Activity Log**: Persistent SQLite chronological log of file operations, indexing, scans, and Space links with category filtering and clear-all support.
-- **Android Integration**: Zero broad storage permissions—uses `PickMultipleVisualMedia`, `OpenMultipleDocuments`, `OpenDocumentTree` with persistable permissions, and `FileProvider` for `ACTION_SEND` sharing and `ACTION_VIEW` external launching.
+- **Real Device & SD Card Storage**: Detects and browses Internal Storage (`/storage/emulated/0`), removable SD cards & USB OTG drives (via `StorageManager` + hot-plug broadcast receiver), App-Private Vault, persistable SAF folders (`OpenDocumentTree`), and read-only `/system` inspection.
+- **Full Read/Write Operations**: Grant **All Files Access** (Android 11+) or legacy storage permissions (Android 8–10) to directly create folders/files, edit text/code, copy/cut/paste across volumes (`Internal ↔ SD Card ↔ Vault ↔ SAF`), move, rename, delete, compress `.zip`, extract `.zip` (Zip-Slip protected), and compute SHA-256 checksums.
+- **Home Dashboard**: Side-by-side Canvas arc gauges (Internal, SD Card/SAF, Indexed), live dot-matrix category distribution chart, Spaces deck, quick actions, and SHA-256 duplicate cleaner.
+- **Volumes & Integrations Hub**: Paired visual cards for every mounted volume with live `StatFs` capacity bars, `R/W` / `RO` / `LOCKED` status, one-tap permission setup, and SAF mount/unmount controls.
+- **Local Storage Command Console**: Deterministic shell accessible from the glowing center orb executing real commands (`volumes`, `ls`, `du`, `pwd`, `mkdir`, `touch`, `cat`, `stat`, `hash`, `zip`, `rm`, `find`, `dup`, `help`) with structured JSON output and timing.
+- **File Inspector & Previews**: Native `PdfRenderer` multi-page PDF viewer, sampled `BitmapFactory` image viewer, `MediaPlayer` audio playback, `MediaMetadataRetriever` video metadata, editable UTF-8 text/code editor, ZIP contents viewer, JSON Inspector tab, and `FileProvider` sharing/external opening.
+- **Spaces, Knowledge Graph & Timeline**: SQLite-backed virtual Spaces & notes, radial multi-color Space-to-file Canvas graph, and grouped `Today / Yesterday / Earlier` vertical Timeline spine.
+- **Adaptive Layout**: Bottom navigation bar with glowing center Console orb on phones; full left Navigation Rail on tablets/expanded screens.
 
 ## Build
 

@@ -6,15 +6,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccentKind
 import com.example.data.ActivityCategory
+import com.example.data.ActivityEntry
+import com.example.data.ConsoleEntry
 import com.example.data.DuplicateSet
 import com.example.data.FileCategory
+import com.example.data.OrbynConsoleEngine
 import com.example.data.OrbynDataState
 import com.example.data.OrbynDatabase
 import com.example.data.OrbynFileEngine
 import com.example.data.OrbynItem
 import com.example.data.OrbynSpace
 import com.example.data.SortMode
-import com.example.data.StorageVolume
+import com.example.data.StorageVolumeInfo
+import com.example.data.StorageVolumeKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,57 +26,85 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+
+data class ExplorerUiState(
+    val volumeId: String = "vol_internal",
+    val currentPath: String = "",
+    val categoryFilter: FileCategory = FileCategory.ALL,
+    val directoryFilter: String = "",
+    val isGridMode: Boolean = false,
+    val sortMode: SortMode = SortMode.MODIFIED,
+    val showHidden: Boolean = false,
+    val isSelectMode: Boolean = false,
+    val selectedIds: Set<String> = emptySet(),
+    val isLoading: Boolean = false,
+    val rawEntries: List<OrbynItem> = emptyList(),
+)
+
+data class ClipboardState(
+    val items: List<OrbynItem> = emptyList(),
+    val isCut: Boolean = false,
+) {
+    val isNotEmpty: Boolean get() = items.isNotEmpty()
+}
 
 data class SearchUiState(
     val query: String = "",
-    val activeFilter: String = "All",
-    val semanticEnabled: Boolean = true,
+    val activeFilter: FileCategory = FileCategory.ALL,
+    val smartMatchEnabled: Boolean = true,
 )
 
 data class SearchResultBundle(
-    val localItems: List<OrbynItem> = emptyList(),
-    val spaces: List<OrbynSpace> = emptyList(),
-    val safItems: List<OrbynItem> = emptyList(),
+    val localMatches: List<OrbynItem> = emptyList(),
+    val spaceMatches: List<OrbynSpace> = emptyList(),
+    val mountedMatches: List<OrbynItem> = emptyList(),
     val elapsedMs: Long = 0L,
-)
-
-data class ExplorerUiState(
-    val volume: StorageVolume = StorageVolume.INTERNAL,
-    val currentPath: String = "/",
-    val safTreeUri: String? = null,
-    val safDisplayName: String = "Mounted",
-    val filterQuery: String = "",
-    val sortMode: SortMode = SortMode.MODIFIED,
-    val sortAscending: Boolean = false,
-    val categoryFilter: FileCategory = FileCategory.ALL,
-    val showHidden: Boolean = false,
-    val isGridMode: Boolean = false,
-    val isSelectMode: Boolean = false,
-    val selectedIds: Set<String> = emptySet(),
 )
 
 class OrbynViewModel(application: Application) : AndroidViewModel(application) {
 
+    val db = OrbynDatabase(application)
     val fileEngine = OrbynFileEngine(application)
-    private val db = OrbynDatabase(application)
+    private val consoleEngine = OrbynConsoleEngine(fileEngine)
 
-    private val _data = MutableStateFlow(OrbynDataState(isScanning = true))
-    val data: StateFlow<OrbynDataState> = _data.asStateFlow()
-
-    private val _isDarkTheme = MutableStateFlow(db.getPref(OrbynDatabase.PREF_DARK_THEME, "true") == "true")
+    private val _isDarkTheme = MutableStateFlow(db.getPref(OrbynDatabase.PREF_DARK_THEME, "true") != "false")
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
+    private val _data = MutableStateFlow(OrbynDataState())
+    val data: StateFlow<OrbynDataState> = _data.asStateFlow()
+
     private val _explorer = MutableStateFlow(
-        ExplorerUiState(showHidden = db.getPref(OrbynDatabase.PREF_SHOW_HIDDEN, "false") == "true")
+        ExplorerUiState(showHidden = db.getPref(OrbynDatabase.PREF_SHOW_HIDDEN, "false") == "true"),
     )
     val explorer: StateFlow<ExplorerUiState> = _explorer.asStateFlow()
+
+    private val _clipboard = MutableStateFlow(ClipboardState())
+    val clipboard: StateFlow<ClipboardState> = _clipboard.asStateFlow()
 
     private val _search = MutableStateFlow(SearchUiState())
     val search: StateFlow<SearchUiState> = _search.asStateFlow()
 
-    private val _activeSpaceId = MutableStateFlow("")
-    val activeSpaceId: StateFlow<String> = _activeSpaceId.asStateFlow()
+    private val _consoleEntries = MutableStateFlow<List<ConsoleEntry>>(
+        listOf(
+            ConsoleEntry(
+                id = "boot_0",
+                command = "system init",
+                status = "OK",
+                durationMs = 1L,
+                summary = "ORBYN local command shell ready. Type 'help' or tap a quick command.",
+                jsonOutput = """{ "mode": "direct_local", "mock_data": false, "hint": "volumes | ls | du | dup | mkdir <name>" }""",
+                timestampLabel = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()),
+            ),
+        ),
+    )
+    val consoleEntries: StateFlow<List<ConsoleEntry>> = _consoleEntries.asStateFlow()
+
+    private val _activeSpaceId = MutableStateFlow<String?>(null)
+    val activeSpaceId: StateFlow<String?> = _activeSpaceId.asStateFlow()
 
     private val _spacesQuery = MutableStateFlow("")
     val spacesQuery: StateFlow<String> = _spacesQuery.asStateFlow()
@@ -88,108 +120,8 @@ class OrbynViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                fileEngine.ensureDefaultDirectories()
-            }
-            refreshAll(scanDuplicatesNow = true)
-        }
-    }
-
-    fun refreshAll(scanDuplicatesNow: Boolean = false, showCompleteToast: Boolean = false) {
-        viewModelScope.launch {
-            _data.update { it.copy(isScanning = true) }
-            val loaded = withContext(Dispatchers.IO) {
-                val bookmarks = db.loadBookmarks()
-                val safFolders = db.loadMountedSaf()
-                val items = fileEngine.scanAllItems(bookmarks, safFolders)
-                val spaces = db.loadSpaces()
-                val activities = db.loadActivities()
-                val storage = fileEngine.computeStorageBreakdown(items)
-                val userName = db.getPref(OrbynDatabase.PREF_USER_NAME, "Aria")
-                val duplicates = if (scanDuplicatesNow) {
-                    fileEngine.scanDuplicates(items)
-                } else {
-                    _data.value.duplicates
-                }
-                OrbynDataState(
-                    items = items,
-                    safFolders = safFolders,
-                    spaces = spaces,
-                    activities = activities,
-                    bookmarks = bookmarks,
-                    duplicates = duplicates,
-                    storage = storage,
-                    isScanning = false,
-                    lastIndexedMillis = System.currentTimeMillis(),
-                    userName = userName,
-                )
-            }
-            _data.value = loaded
-            if (_activeSpaceId.value.isEmpty() || loaded.spaces.none { it.id == _activeSpaceId.value }) {
-                _activeSpaceId.value = loaded.spaces.firstOrNull()?.id.orEmpty()
-            }
-            if (_selectedGraphNodeId.value == null) {
-                _selectedGraphNodeId.value = loaded.spaces.firstOrNull()?.id
-            }
-            // Keep mounted volume pointing to a real SAF mount if present
-            if (_explorer.value.volume == StorageVolume.MOUNTED) {
-                val stillExists = loaded.safFolders.any { it.uriString == _explorer.value.safTreeUri }
-                if (!stillExists) {
-                    val first = loaded.safFolders.firstOrNull()
-                    _explorer.update {
-                        it.copy(
-                            safTreeUri = first?.uriString,
-                            safDisplayName = first?.displayName ?: "Mounted",
-                            currentPath = first?.uriString ?: "/",
-                        )
-                    }
-                }
-            }
-            if (showCompleteToast) {
-                _toastMessage.value = "Indexed ${loaded.indexedFileCount} files"
-            }
-        }
-    }
-
-    fun scanDuplicates() {
-        viewModelScope.launch {
-            _data.update { it.copy(isScanning = true) }
-            val dups = withContext(Dispatchers.IO) {
-                val result = fileEngine.scanDuplicates(_data.value.items)
-                db.logActivity(
-                    title = "Duplicate scan complete",
-                    detail = if (result.isEmpty()) {
-                        "No byte-identical files found"
-                    } else {
-                        "${result.sumOf { it.items.size - 1 }} duplicate copies detected"
-                    },
-                    category = ActivityCategory.INDEX,
-                )
-                result
-            }
-            _data.update { it.copy(duplicates = dups, isScanning = false, activities = withContext(Dispatchers.IO) { db.loadActivities() }) }
-            _toastMessage.value = if (dups.isEmpty()) "No duplicate files found" else "Found ${dups.sumOf { it.items.size - 1 }} duplicates"
-        }
-    }
-
-    fun removeDuplicateCopies(duplicateSet: DuplicateSet) {
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val toDelete = duplicateSet.items.drop(1) // Keep oldest original
-                    toDelete.forEach { fileEngine.deleteItem(it); db.deleteItemReferences(it.id) }
-                    db.logActivity(
-                        title = "Cleaned ${toDelete.size} duplicate copies",
-                        detail = "Kept ${duplicateSet.items.first().name} · reclaimed ${OrbynFileEngine.formatFileSize(duplicateSet.reclaimableBytes)}",
-                        category = ActivityCategory.INDEX,
-                    )
-                }
-            }.onSuccess {
-                _toastMessage.value = "Reclaimed ${OrbynFileEngine.formatFileSize(duplicateSet.reclaimableBytes)}"
-                refreshAll(scanDuplicatesNow = true)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Cleanup failed"
-            }
+            withContext(Dispatchers.IO) { fileEngine.ensureDefaultDirectories() }
+            refreshAll(scanDuplicatesNow = false)
         }
     }
 
@@ -201,551 +133,496 @@ class OrbynViewModel(application: Application) : AndroidViewModel(application) {
         _toastMessage.value = message
     }
 
-    fun toggleTheme() {
-        val next = !_isDarkTheme.value
-        _isDarkTheme.value = next
-        viewModelScope.launch(Dispatchers.IO) {
-            db.setPref(OrbynDatabase.PREF_DARK_THEME, next.toString())
+    fun activeVolume(): StorageVolumeInfo {
+        val vols = _data.value.volumes
+        return vols.firstOrNull { it.id == _explorer.value.volumeId }
+            ?: vols.firstOrNull { it.kind == StorageVolumeKind.INTERNAL && !it.needsPermission }
+            ?: vols.firstOrNull { it.kind == StorageVolumeKind.VAULT }
+            ?: vols.firstOrNull()
+            ?: StorageVolumeInfo(
+                id = "vol_vault",
+                label = "ORBYN Vault",
+                kind = StorageVolumeKind.VAULT,
+                rootPath = fileEngine.vaultRoot.absolutePath,
+            )
+    }
+
+    /** Called on Activity resume or when SD card / USB media is mounted or ejected. */
+    fun onSystemStorageChanged(reason: String? = null) {
+        refreshAll(scanDuplicatesNow = false, showCompleteToast = false)
+        if (!reason.isNullOrBlank()) {
+            _toastMessage.value = reason
         }
     }
 
-    fun updateUserName(name: String) {
-        val clean = name.trim().ifBlank { return }
-        viewModelScope.launch(Dispatchers.IO) {
-            db.setPref(OrbynDatabase.PREF_USER_NAME, clean)
-        }
-        _data.update { it.copy(userName = clean) }
-        _toastMessage.value = "Updated profile name"
-    }
-
-    fun setExplorerVolume(volume: StorageVolume) {
-        val firstMount = _data.value.safFolders.firstOrNull()
-        _explorer.update {
-            if (volume == StorageVolume.INTERNAL) {
-                it.copy(
-                    volume = StorageVolume.INTERNAL,
-                    currentPath = "/",
-                    categoryFilter = FileCategory.ALL,
-                    selectedIds = emptySet(),
-                    isSelectMode = false,
+    fun refreshAll(scanDuplicatesNow: Boolean = false, showCompleteToast: Boolean = false) {
+        viewModelScope.launch {
+            _data.update { it.copy(isScanning = true) }
+            val result = withContext(Dispatchers.IO) {
+                val perms = fileEngine.checkPermissionStatus()
+                val safFolders = db.loadMountedSaf()
+                val volumes = fileEngine.detectVolumes(safFolders)
+                val bookmarks = db.loadBookmarks()
+                val indexedItems = fileEngine.scanBoundedIndex(volumes, bookmarks)
+                val spaces = db.loadSpaces()
+                val activities = db.loadActivities()
+                val storage = fileEngine.computeStorageBreakdown(indexedItems, volumes)
+                val dist = fileEngine.computeCategoryDistribution(indexedItems)
+                val userName = db.getPref(OrbynDatabase.PREF_USER_NAME, "Aria")
+                val duplicates = if (scanDuplicatesNow) fileEngine.scanDuplicates(indexedItems) else _data.value.duplicates
+                if (scanDuplicatesNow) {
+                    db.logActivity(
+                        title = "Scanned storage & verified SHA-256",
+                        detail = "${indexedItems.count { !it.isFolder }} indexed · ${duplicates.size} duplicate groups",
+                        category = ActivityCategory.INDEX,
+                    )
+                }
+                Triple(
+                    OrbynDataState(
+                        volumes = volumes,
+                        permissionStatus = perms,
+                        indexedItems = indexedItems,
+                        safFolders = safFolders,
+                        spaces = spaces,
+                        activities = if (scanDuplicatesNow) db.loadActivities() else activities,
+                        bookmarks = bookmarks,
+                        duplicates = duplicates,
+                        storage = storage,
+                        isScanning = false,
+                        lastIndexedMillis = System.currentTimeMillis(),
+                        userName = userName,
+                        categoryDistribution = dist,
+                    ),
+                    volumes,
+                    bookmarks,
                 )
+            }
+            val (newState, volumes, bookmarks) = result
+            _data.value = newState
+
+            if (_activeSpaceId.value == null || newState.spaces.none { it.id == _activeSpaceId.value }) {
+                _activeSpaceId.value = newState.spaces.firstOrNull()?.id
+            }
+            if (_selectedGraphNodeId.value == null) {
+                _selectedGraphNodeId.value = newState.spaces.firstOrNull()?.id
+            }
+
+            // Pick smart initial explorer volume (Internal if granted, else Vault)
+            val currentExp = _explorer.value
+            val matchedVol = volumes.firstOrNull { it.id == currentExp.volumeId }
+                ?: volumes.firstOrNull { it.kind == StorageVolumeKind.INTERNAL && !it.needsPermission }
+                ?: volumes.firstOrNull { it.kind == StorageVolumeKind.VAULT }
+                ?: volumes.firstOrNull()
+
+            if (matchedVol != null) {
+                val targetPath = if (currentExp.volumeId == matchedVol.id && currentExp.currentPath.isNotBlank()) {
+                    currentExp.currentPath
+                } else {
+                    matchedVol.rootPath
+                }
+                loadDirectoryInternal(matchedVol, targetPath, bookmarks)
+            }
+
+            if (showCompleteToast) {
+                _toastMessage.value = "Indexed ${newState.indexedFileCount} files across ${volumes.size} volumes"
+            }
+        }
+    }
+
+    private suspend fun loadDirectoryInternal(
+        volume: StorageVolumeInfo,
+        path: String,
+        bookmarks: Set<String> = _data.value.bookmarks,
+    ) {
+        _explorer.update { it.copy(volumeId = volume.id, currentPath = path, isLoading = true) }
+        val entries = withContext(Dispatchers.IO) {
+            if (volume.needsPermission) emptyList() else fileEngine.listDirectory(volume, path, bookmarks)
+        }
+        _explorer.update {
+            it.copy(
+                volumeId = volume.id,
+                currentPath = path,
+                rawEntries = entries,
+                isLoading = false,
+            )
+        }
+    }
+
+    fun openVolume(volume: StorageVolumeInfo, initialCategory: FileCategory = FileCategory.ALL) {
+        viewModelScope.launch {
+            _explorer.update {
+                it.copy(
+                    categoryFilter = initialCategory,
+                    directoryFilter = "",
+                    isSelectMode = false,
+                    selectedIds = emptySet(),
+                )
+            }
+            loadDirectoryInternal(volume, volume.rootPath)
+        }
+    }
+
+    fun navigateToPath(volume: StorageVolumeInfo, path: String) {
+        viewModelScope.launch {
+            _explorer.update {
+                it.copy(
+                    categoryFilter = FileCategory.ALL,
+                    isSelectMode = false,
+                    selectedIds = emptySet(),
+                )
+            }
+            loadDirectoryInternal(volume, path)
+        }
+    }
+
+    fun navigateUp(): Boolean {
+        val exp = _explorer.value
+        val vol = activeVolume()
+        if (exp.currentPath == vol.rootPath || exp.currentPath.isBlank()) return false
+        return if (vol.kind == StorageVolumeKind.SAF) {
+            navigateToPath(vol, vol.rootPath)
+            true
+        } else {
+            val parent = File(exp.currentPath).parent ?: return false
+            if (parent.length < vol.rootPath.length) {
+                navigateToPath(vol, vol.rootPath)
             } else {
-                it.copy(
-                    volume = StorageVolume.MOUNTED,
-                    safTreeUri = firstMount?.uriString,
-                    safDisplayName = firstMount?.displayName ?: "Mounted",
-                    currentPath = firstMount?.uriString ?: "/",
-                    categoryFilter = FileCategory.ALL,
-                    selectedIds = emptySet(),
-                    isSelectMode = false,
-                )
+                navigateToPath(vol, parent)
             }
-        }
-    }
-
-    fun openSafMount(uriString: String, displayName: String) {
-        _explorer.update {
-            it.copy(
-                volume = StorageVolume.MOUNTED,
-                safTreeUri = uriString,
-                safDisplayName = displayName,
-                currentPath = uriString,
-                categoryFilter = FileCategory.ALL,
-                selectedIds = emptySet(),
-                isSelectMode = false,
-            )
-        }
-    }
-
-    fun mountSafTree(treeUri: Uri) {
-        viewModelScope.launch {
-            val name = withContext(Dispatchers.IO) {
-                val label = fileEngine.resolveSafTreeDisplayName(treeUri)
-                db.addMountedSaf(treeUri.toString(), label)
-                db.logActivity(
-                    title = "Mounted folder $label",
-                    detail = "Scoped SAF read/write access enabled",
-                    category = ActivityCategory.INDEX,
-                )
-                label
-            }
-            _toastMessage.value = "Mounted $name"
-            openSafMount(treeUri.toString(), name)
-            refreshAll(scanDuplicatesNow = false)
-        }
-    }
-
-    fun unmountSafTree(uriString: String, displayName: String) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                db.removeMountedSaf(uriString)
-                db.logActivity(
-                    title = "Unmounted $displayName",
-                    detail = "Removed from ORBYN index (files untouched)",
-                    category = ActivityCategory.INDEX,
-                )
-            }
-            _toastMessage.value = "Unmounted $displayName"
-            refreshAll(scanDuplicatesNow = false)
-        }
-    }
-
-    fun navigateToPath(volume: StorageVolume, path: String) {
-        _explorer.update {
-            it.copy(
-                volume = volume,
-                currentPath = path.ifBlank { "/" },
-                categoryFilter = FileCategory.ALL,
-                selectedIds = emptySet(),
-                isSelectMode = false,
-            )
+            true
         }
     }
 
     fun openCategoryInExplorer(category: FileCategory) {
+        val targetVol = _data.value.volumes.firstOrNull { it.kind == StorageVolumeKind.INTERNAL && !it.needsPermission }
+            ?: _data.value.volumes.firstOrNull { it.kind == StorageVolumeKind.VAULT }
+            ?: return
         _explorer.update {
             it.copy(
-                volume = StorageVolume.INTERNAL,
-                currentPath = "/",
+                volumeId = targetVol.id,
+                currentPath = targetVol.rootPath,
                 categoryFilter = category,
-                filterQuery = "",
-                selectedIds = emptySet(),
+                directoryFilter = "",
                 isSelectMode = false,
+                selectedIds = emptySet(),
             )
         }
     }
 
     fun updateExplorerFilter(query: String) {
-        _explorer.update { it.copy(filterQuery = query) }
-    }
-
-    fun cycleSortMode() {
-        _explorer.update { state ->
-            when {
-                !state.sortAscending && state.sortMode == SortMode.MODIFIED -> state.copy(sortMode = SortMode.NAME, sortAscending = true)
-                state.sortMode == SortMode.NAME -> state.copy(sortMode = SortMode.SIZE, sortAscending = false)
-                else -> state.copy(sortMode = SortMode.MODIFIED, sortAscending = false)
-            }
-        }
-    }
-
-    fun cycleExplorerTypeFilter() {
-        val values = FileCategory.entries
-        _explorer.update { state ->
-            val nextIdx = (values.indexOf(state.categoryFilter) + 1) % values.size
-            state.copy(categoryFilter = values[nextIdx])
-        }
-    }
-
-    fun toggleShowHidden() {
-        val next = !_explorer.value.showHidden
-        _explorer.update { it.copy(showHidden = next) }
-        viewModelScope.launch(Dispatchers.IO) {
-            db.setPref(OrbynDatabase.PREF_SHOW_HIDDEN, next.toString())
-        }
+        _explorer.update { it.copy(directoryFilter = query) }
     }
 
     fun toggleGridMode() {
         _explorer.update { it.copy(isGridMode = !it.isGridMode) }
     }
 
-    fun toggleSelectMode() {
+    fun cycleSortMode() {
         _explorer.update {
-            val next = !it.isSelectMode
-            it.copy(isSelectMode = next, selectedIds = if (next) it.selectedIds else emptySet())
+            val next = when (it.sortMode) {
+                SortMode.MODIFIED -> SortMode.NAME
+                SortMode.NAME -> SortMode.SIZE
+                SortMode.SIZE -> SortMode.MODIFIED
+            }
+            it.copy(sortMode = next)
         }
     }
 
-    fun toggleItemSelected(id: String) {
-        _explorer.update { state ->
-            val updated = if (id in state.selectedIds) state.selectedIds - id else state.selectedIds + id
-            state.copy(selectedIds = updated)
+    fun cycleExplorerTypeFilter() {
+        _explorer.update {
+            val values = FileCategory.entries
+            val nextIdx = (values.indexOf(it.categoryFilter) + 1) % values.size
+            it.copy(categoryFilter = values[nextIdx])
         }
     }
 
-    fun updateSearchQuery(query: String) {
-        _search.update { it.copy(query = query) }
+    fun setExplorerCategoryFilter(category: FileCategory) {
+        _explorer.update { it.copy(categoryFilter = category) }
     }
 
-    fun updateSearchFilter(filter: String) {
-        _search.update { it.copy(activeFilter = filter) }
+    fun toggleShowHidden() {
+        val next = !_explorer.value.showHidden
+        db.setPref(OrbynDatabase.PREF_SHOW_HIDDEN, next.toString())
+        _explorer.update { it.copy(showHidden = next) }
+        _toastMessage.value = if (next) "Showing hidden dotfiles" else "Hiding dotfiles"
     }
 
-    fun toggleSemanticSearch() {
-        _search.update { it.copy(semanticEnabled = !it.semanticEnabled) }
+    fun toggleSelectMode() {
+        _explorer.update { it.copy(isSelectMode = !it.isSelectMode, selectedIds = emptySet()) }
     }
 
-    fun setActiveSpace(spaceId: String) {
-        _activeSpaceId.value = spaceId
+    fun toggleItemSelected(itemId: String) {
+        _explorer.update {
+            val next = if (itemId in it.selectedIds) it.selectedIds - itemId else it.selectedIds + itemId
+            it.copy(selectedIds = next, isSelectMode = next.isNotEmpty() || it.isSelectMode)
+        }
     }
 
-    fun updateSpacesQuery(query: String) {
-        _spacesQuery.value = query
+    fun getFilteredExplorerItems(dataState: OrbynDataState, exp: ExplorerUiState): List<OrbynItem> {
+        val source = if (exp.categoryFilter == FileCategory.ALL) {
+            exp.rawEntries
+        } else {
+            dataState.indexedItems.filter { !it.isFolder && it.category == exp.categoryFilter }
+        }
+        val base = source.filter { item ->
+            val hiddenOk = exp.showHidden || !item.isHidden
+            val queryOk = exp.directoryFilter.isBlank() ||
+                item.name.contains(exp.directoryFilter, ignoreCase = true)
+            hiddenOk && queryOk
+        }
+        return base.sortedWith(
+            compareByDescending<OrbynItem> { it.isFolder }.then(
+                when (exp.sortMode) {
+                    SortMode.MODIFIED -> compareByDescending { it.modifiedMillis }
+                    SortMode.NAME -> compareBy { it.name.lowercase(Locale.US) }
+                    SortMode.SIZE -> compareByDescending { it.sizeBytes }
+                },
+            ),
+        )
     }
 
-    fun setActivityFilter(filter: ActivityCategory) {
-        _activityFilter.value = filter
+    // --- Real Multi-Volume Clipboard (Copy / Cut / Paste) ---
+
+    fun setClipboardCopy(items: List<OrbynItem>) {
+        _clipboard.value = ClipboardState(items = items, isCut = false)
+        _toastMessage.value = "Copied ${items.size} item(s). Open destination folder & tap Paste."
     }
 
-    fun clearActivities() {
+    fun setClipboardCut(items: List<OrbynItem>) {
+        _clipboard.value = ClipboardState(items = items, isCut = true)
+        _toastMessage.value = "Cut ${items.size} item(s). Open destination folder & tap Paste."
+    }
+
+    fun clearClipboard() {
+        _clipboard.value = ClipboardState()
+    }
+
+    fun pasteClipboardHere() {
+        val clip = _clipboard.value
+        if (!clip.isNotEmpty) return
+        val destVol = activeVolume()
+        val destPath = _explorer.value.currentPath.ifBlank { destVol.rootPath }
+        if (!destVol.isWritable) {
+            _toastMessage.value = "${destVol.label} is read-only"
+            return
+        }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { db.clearActivities() }
-            refreshAll(scanDuplicatesNow = false)
-            _toastMessage.value = "Cleared activity log"
+            runIo(
+                action = {
+                    clip.items.forEach { item ->
+                        if (destVol.kind == StorageVolumeKind.SAF && destVol.safTreeUriString != null) {
+                            val srcUri = fileEngine.getShareableUri(item)
+                            if (srcUri != null && !item.isFolder) {
+                                fileEngine.importUriIntoDestination(srcUri, destVol, destPath)
+                                if (clip.isCut) fileEngine.deleteItem(item)
+                            }
+                        } else {
+                            if (clip.isCut) {
+                                val newPath = fileEngine.moveItemToPath(item, destPath)
+                                db.migrateItemId(item.id, newPath)
+                            } else {
+                                fileEngine.copyItemToPath(item, destPath)
+                            }
+                        }
+                    }
+                    db.logActivity(
+                        title = "${if (clip.isCut) "Moved" else "Copied"} ${clip.items.size} item(s)",
+                        detail = "Destination: ${destVol.label} · $destPath",
+                        category = ActivityCategory.EDITS,
+                    )
+                },
+                successMsg = "${if (clip.isCut) "Moved" else "Copied"} ${clip.items.size} item(s) to ${destVol.label}",
+                afterSuccess = {
+                    if (clip.isCut) clearClipboard()
+                    refreshAll()
+                },
+            )
         }
     }
 
-    fun selectGraphNode(nodeId: String?) {
-        _selectedGraphNodeId.value = nodeId
-    }
-
-    // --- Real Filesystem CRUD ---
+    // --- Real File Operations ---
 
     fun createFolder(name: String) {
-        val exp = _explorer.value
-        val parentRel = if (exp.volume == StorageVolume.INTERNAL) exp.currentPath else "/"
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val f = fileEngine.createFolder(parentRel, name)
-                    db.logActivity(
-                        title = "Created folder ${f.name}",
-                        detail = parentRel,
-                        category = ActivityCategory.EDITS,
-                        relatedItemId = fileEngine.relativePathOf(f),
-                    )
-                    f.name
-                }
-            }.onSuccess { createdName ->
-                _toastMessage.value = "Created folder $createdName"
-                refreshAll(scanDuplicatesNow = false)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Failed to create folder"
-            }
-        }
+        val vol = activeVolume()
+        val parent = _explorer.value.currentPath.ifBlank { vol.rootPath }
+        runIo(
+            action = {
+                val created = fileEngine.createFolder(vol, parent, name)
+                db.logActivity("Created folder '$name'", "${vol.label} · $parent", ActivityCategory.EDITS, relatedItemId = created)
+            },
+            successMsg = "Created folder '$name'",
+        )
     }
 
-    fun createTextFile(name: String, content: String, targetParent: String? = null) {
-        val exp = _explorer.value
-        val parentRel = targetParent ?: if (exp.volume == StorageVolume.INTERNAL) exp.currentPath else "/Documents"
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val f = fileEngine.createTextFile(parentRel, name, content)
-                    db.logActivity(
-                        title = "Created ${f.name}",
-                        detail = "$parentRel · ${OrbynFileEngine.formatFileSize(f.length())}",
-                        category = ActivityCategory.EDITS,
-                        relatedItemId = fileEngine.relativePathOf(f),
-                    )
-                    f.name
-                }
-            }.onSuccess { createdName ->
-                _toastMessage.value = "Saved $createdName"
-                refreshAll(scanDuplicatesNow = true)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Failed to create file"
-            }
-        }
+    fun createTextFile(name: String, content: String) {
+        val vol = activeVolume()
+        val parent = _explorer.value.currentPath.ifBlank { vol.rootPath }
+        runIo(
+            action = {
+                val created = fileEngine.createTextFile(vol, parent, name, content)
+                db.logActivity("Created file '$name'", "${vol.label} · $parent", ActivityCategory.EDITS, relatedItemId = created)
+            },
+            successMsg = "Created '$name'",
+        )
     }
 
-    fun saveFileText(item: OrbynItem, newText: String, onDone: () -> Unit = {}) {
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    fileEngine.saveTextContent(item, newText)
-                    db.logActivity(
-                        title = "Edited ${item.name}",
-                        detail = "${item.parentPath} · ${newText.toByteArray().size} B",
-                        category = ActivityCategory.EDITS,
-                        relatedItemId = item.id,
-                    )
-                }
-            }.onSuccess {
-                _toastMessage.value = "Saved ${item.name}"
-                onDone()
-                refreshAll(scanDuplicatesNow = true)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Failed to save file"
-            }
-        }
-    }
-
-    fun importUris(uris: List<Uri>, targetFolderOverride: String? = null) {
+    fun importUris(uris: List<Uri>, targetVolOverride: StorageVolumeInfo? = null, targetSubfolder: String? = null) {
         if (uris.isEmpty()) return
-        val exp = _explorer.value
-        val destRel = targetFolderOverride ?: if (exp.volume == StorageVolume.INTERNAL) exp.currentPath else "/Downloads"
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val importedNames = uris.map { uri ->
-                        val file = fileEngine.importUriIntoLocal(uri, destRel)
-                        db.logActivity(
-                            title = "Imported ${file.name}",
-                            detail = "${OrbynFileEngine.formatFileSize(file.length())} → $destRel",
-                            category = ActivityCategory.INDEX,
-                            relatedItemId = fileEngine.relativePathOf(file),
-                        )
-                        file.name
-                    }
-                    importedNames
-                }
-            }.onSuccess { names ->
-                _toastMessage.value = if (names.size == 1) "Imported ${names.first()}" else "Imported ${names.size} files"
-                refreshAll(scanDuplicatesNow = true)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Import failed"
-            }
+        val destVol = targetVolOverride ?: activeVolume().takeIf { it.isWritable }
+            ?: _data.value.volumes.firstOrNull { it.kind == StorageVolumeKind.VAULT }
+            ?: return
+        val destPath = if (targetSubfolder != null && destVol.kind != StorageVolumeKind.SAF) {
+            File(destVol.rootPath, targetSubfolder).apply { mkdirs() }.absolutePath
+        } else {
+            _explorer.value.currentPath.ifBlank { destVol.rootPath }
         }
+        runIo(
+            action = {
+                var count = 0
+                uris.forEach { uri ->
+                    fileEngine.importUriIntoDestination(uri, destVol, destPath)
+                    count++
+                }
+                db.logActivity("Imported $count file(s)", "To ${destVol.label} · $destPath", ActivityCategory.EDITS)
+                count
+            },
+            successMsg = "Imported ${uris.size} file(s) to ${destVol.label}",
+        )
+    }
+
+    fun saveFileText(item: OrbynItem, newText: String) {
+        runIo(
+            action = {
+                fileEngine.saveTextContent(item, newText)
+                db.logActivity("Saved ${item.name}", "${newText.toByteArray(Charsets.UTF_8).size} B written", ActivityCategory.EDITS, relatedItemId = item.id)
+            },
+            successMsg = "Saved ${item.name}",
+        )
     }
 
     fun renameItem(item: OrbynItem, newName: String) {
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val newId = fileEngine.renameItem(item, newName)
-                    db.migrateItemId(item.id, newId)
-                    db.logActivity(
-                        title = "Renamed ${item.name} → $newName",
-                        detail = item.parentPath,
-                        category = ActivityCategory.EDITS,
-                        relatedItemId = newId,
-                    )
-                    newId
-                }
-            }.onSuccess {
-                _toastMessage.value = "Renamed to $newName"
-                refreshAll(scanDuplicatesNow = false)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Rename failed"
-            }
-        }
+        runIo(
+            action = {
+                val newId = fileEngine.renameItem(item, newName)
+                db.migrateItemId(item.id, newId)
+                db.logActivity("Renamed ${item.name} → $newName", item.sourceLabel, ActivityCategory.EDITS, relatedItemId = newId)
+            },
+            successMsg = "Renamed to $newName",
+        )
     }
 
-    fun copyItem(item: OrbynItem, targetRelPath: String) {
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val copied = fileEngine.copyItem(item, targetRelPath)
-                    db.logActivity(
-                        title = "Copied ${item.name}",
-                        detail = "Destination: $targetRelPath",
-                        category = ActivityCategory.EDITS,
-                        relatedItemId = fileEngine.relativePathOf(copied),
-                    )
-                    copied.name
-                }
-            }.onSuccess { name ->
-                _toastMessage.value = "Copied $name"
-                refreshAll(scanDuplicatesNow = true)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Copy failed"
-            }
-        }
+    fun copyItem(item: OrbynItem, destPath: String) {
+        runIo(
+            action = {
+                val copied = fileEngine.copyItemToPath(item, destPath)
+                db.logActivity("Copied ${item.name}", "To $destPath", ActivityCategory.EDITS, relatedItemId = copied.absolutePath)
+            },
+            successMsg = "Copied ${item.name}",
+        )
     }
 
-    fun moveItem(item: OrbynItem, targetRelPath: String) {
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val newId = fileEngine.moveLocalItem(item, targetRelPath)
-                    db.migrateItemId(item.id, newId)
-                    db.logActivity(
-                        title = "Moved ${item.name}",
-                        detail = "Destination: $targetRelPath",
-                        category = ActivityCategory.EDITS,
-                        relatedItemId = newId,
-                    )
-                    newId
-                }
-            }.onSuccess {
-                _toastMessage.value = "Moved to $targetRelPath"
-                refreshAll(scanDuplicatesNow = false)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Move failed"
-            }
-        }
-    }
-
-    fun archiveItem(item: OrbynItem) {
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val zip = fileEngine.createZipArchive(item)
-                    db.logActivity(
-                        title = "Compressed ${item.name}",
-                        detail = "Created ${zip.name} (${OrbynFileEngine.formatFileSize(zip.length())})",
-                        category = ActivityCategory.EDITS,
-                        relatedItemId = fileEngine.relativePathOf(zip),
-                    )
-                    zip.name
-                }
-            }.onSuccess { zipName ->
-                _toastMessage.value = "Created $zipName"
-                refreshAll(scanDuplicatesNow = false)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Archive failed"
-            }
-        }
-    }
-
-    fun extractArchive(item: OrbynItem) {
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val dir = fileEngine.extractZipArchive(item)
-                    db.logActivity(
-                        title = "Extracted ${item.name}",
-                        detail = "Into ${dir.name}/",
-                        category = ActivityCategory.EDITS,
-                        relatedItemId = fileEngine.relativePathOf(dir),
-                    )
-                    dir.name
-                }
-            }.onSuccess { dirName ->
-                _toastMessage.value = "Extracted to $dirName/"
-                refreshAll(scanDuplicatesNow = true)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Extraction failed"
-            }
-        }
+    fun moveItem(item: OrbynItem, destPath: String) {
+        runIo(
+            action = {
+                val newId = fileEngine.moveItemToPath(item, destPath)
+                db.migrateItemId(item.id, newId)
+                db.logActivity("Moved ${item.name}", "To $destPath", ActivityCategory.EDITS, relatedItemId = newId)
+            },
+            successMsg = "Moved ${item.name}",
+        )
     }
 
     fun deleteItems(ids: Set<String>) {
         if (ids.isEmpty()) return
-        val targets = _data.value.items.filter { it.id in ids }
-        viewModelScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    targets.forEach { item ->
-                        fileEngine.deleteItem(item)
-                        db.deleteItemReferences(item.id)
-                    }
-                    db.logActivity(
-                        title = if (targets.size == 1) "Deleted ${targets.first().name}" else "Deleted ${targets.size} items",
-                        detail = targets.joinToString(", ") { it.name },
-                        category = ActivityCategory.EDITS,
-                    )
+        val targets = (_explorer.value.rawEntries + _data.value.indexedItems)
+            .distinctBy { it.id }
+            .filter { it.id in ids }
+        if (targets.isEmpty()) return
+        runIo(
+            action = {
+                targets.forEach { item ->
+                    fileEngine.deleteItem(item)
+                    db.deleteItemReferences(item.id)
                 }
-            }.onSuccess {
+                db.logActivity(
+                    title = if (targets.size == 1) "Deleted ${targets.first().name}" else "Deleted ${targets.size} items",
+                    detail = targets.first().sourceLabel,
+                    category = ActivityCategory.EDITS,
+                )
+            },
+            successMsg = "Deleted ${targets.size} item(s)",
+            afterSuccess = {
                 _explorer.update { it.copy(selectedIds = emptySet(), isSelectMode = false) }
-                _toastMessage.value = if (targets.size == 1) "Deleted ${targets.first().name}" else "Deleted ${targets.size} items"
-                refreshAll(scanDuplicatesNow = true)
-            }.onFailure { err ->
-                _toastMessage.value = err.message ?: "Delete failed"
+                refreshAll()
+            },
+        )
+    }
+
+    fun archiveItem(item: OrbynItem) {
+        runIo(
+            action = {
+                val zip = fileEngine.createZipArchive(item)
+                db.logActivity(
+                    title = "Compressed ${item.name}",
+                    detail = "${zip.name} (${OrbynFileEngine.formatFileSize(zip.length())})",
+                    category = ActivityCategory.EDITS,
+                    relatedItemId = zip.absolutePath,
+                )
+                zip.name
+            },
+            successMsg = "Created ZIP archive for ${item.name}",
+        )
+    }
+
+    fun extractArchive(item: OrbynItem) {
+        runIo(
+            action = {
+                val dir = fileEngine.extractZipArchive(item)
+                db.logActivity("Extracted ${item.name}", dir.absolutePath, ActivityCategory.EDITS, relatedItemId = dir.absolutePath)
+            },
+            successMsg = "Extracted ${item.name}",
+        )
+    }
+
+    fun scanDuplicates() {
+        viewModelScope.launch {
+            _data.update { it.copy(isScanning = true) }
+            val sets = withContext(Dispatchers.IO) {
+                val dup = fileEngine.scanDuplicates(_data.value.indexedItems)
+                db.logActivity(
+                    title = "SHA-256 duplicate scan complete",
+                    detail = if (dup.isEmpty()) "Zero duplicate files found" else "${dup.size} duplicate group(s)",
+                    category = ActivityCategory.INDEX,
+                )
+                dup
             }
+            _data.update { it.copy(duplicates = sets, isScanning = false, activities = db.loadActivities()) }
+            _toastMessage.value = if (sets.isEmpty()) "No duplicates found" else "Found ${sets.size} duplicate group(s)"
         }
     }
 
-    // --- Real SQLite Spaces / Bookmarks / Notes ---
+    fun removeDuplicateCopies(set: DuplicateSet) {
+        val extras = set.items.drop(1)
+        if (extras.isEmpty()) return
+        runIo(
+            action = {
+                extras.forEach { fileEngine.deleteItem(it); db.deleteItemReferences(it.id) }
+                db.logActivity(
+                    title = "Cleaned ${extras.size} duplicate copy(s)",
+                    detail = "Reclaimed ${OrbynFileEngine.formatFileSize(set.reclaimableBytes)}",
+                    category = ActivityCategory.INDEX,
+                )
+            },
+            successMsg = "Reclaimed ${OrbynFileEngine.formatFileSize(set.reclaimableBytes)}",
+            afterSuccess = { refreshAll(scanDuplicatesNow = true) },
+        )
+    }
 
     fun toggleBookmark(item: OrbynItem) {
         viewModelScope.launch {
-            val isNowBookmarked = withContext(Dispatchers.IO) {
-                val res = db.toggleBookmark(item.id)
-                db.logActivity(
-                    title = if (res) "Bookmarked ${item.name}" else "Removed bookmark",
-                    detail = item.parentPath,
-                    category = ActivityCategory.EDITS,
-                    relatedItemId = item.id,
-                )
-                res
-            }
-            _toastMessage.value = if (isNowBookmarked) "Bookmarked ${item.name}" else "Bookmark removed"
-            refreshAll(scanDuplicatesNow = false)
-        }
-    }
-
-    fun createSpace(name: String, rawTags: String, accent: AccentKind) {
-        val clean = name.trim().ifBlank { return }
-        val tags = rawTags.split(",").map { it.trim().lowercase(Locale.US).replace(" ", "-") }.filter { it.isNotEmpty() }
-        viewModelScope.launch {
-            val newId = withContext(Dispatchers.IO) {
-                val id = db.insertSpace(clean, if (tags.isEmpty()) listOf("workspace") else tags, accent)
-                db.logActivity(
-                    title = "Created Space $clean",
-                    detail = tags.joinToString(" · ").ifBlank { "Workspace" },
-                    category = ActivityCategory.SPACES,
-                    relatedSpaceId = id,
-                )
-                id
-            }
-            _activeSpaceId.value = newId
-            _toastMessage.value = "Created Space $clean"
-            refreshAll(scanDuplicatesNow = false)
-        }
-    }
-
-    fun deleteSpace(space: OrbynSpace) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                db.deleteSpace(space.id)
-                db.logActivity(
-                    title = "Deleted Space ${space.name}",
-                    detail = "Linked files preserved on disk",
-                    category = ActivityCategory.SPACES,
-                )
-            }
-            _toastMessage.value = "Deleted Space ${space.name}"
-            refreshAll(scanDuplicatesNow = false)
-        }
-    }
-
-    fun linkItemToSpace(item: OrbynItem, spaceId: String) {
-        viewModelScope.launch {
-            val spaceName = _data.value.spaces.firstOrNull { it.id == spaceId }?.name ?: "Space"
-            withContext(Dispatchers.IO) {
-                db.linkItemToSpace(spaceId, item.id)
-                db.logActivity(
-                    title = "Linked ${item.name} to $spaceName",
-                    detail = "Original kept in ${item.sourceLabel}",
-                    category = ActivityCategory.SPACES,
-                    relatedItemId = item.id,
-                    relatedSpaceId = spaceId,
-                )
-            }
-            _toastMessage.value = "Linked to $spaceName"
-            refreshAll(scanDuplicatesNow = false)
-        }
-    }
-
-    fun unlinkItemFromSpace(itemId: String, spaceId: String) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                db.unlinkItemFromSpace(spaceId, itemId)
-                db.logActivity(
-                    title = "Unlinked item from Space",
-                    detail = "Original file untouched on disk",
-                    category = ActivityCategory.SPACES,
-                    relatedSpaceId = spaceId,
-                )
-            }
-            refreshAll(scanDuplicatesNow = false)
-        }
-    }
-
-    fun addSpaceNote(spaceId: String, title: String, content: String) {
-        val cleanTitle = title.trim().ifBlank { return }
-        val normalized = if (cleanTitle.endsWith(".md")) cleanTitle else "$cleanTitle.md"
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                db.insertNote(spaceId, normalized, content.trim())
-                db.logActivity(
-                    title = "Saved note $normalized",
-                    detail = _data.value.spaces.firstOrNull { it.id == spaceId }?.name ?: "Space",
-                    category = ActivityCategory.SPACES,
-                    relatedSpaceId = spaceId,
-                )
-            }
-            _toastMessage.value = "Saved $normalized"
-            refreshAll(scanDuplicatesNow = false)
-        }
-    }
-
-    fun deleteSpaceNote(noteId: String) {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { db.deleteNote(noteId) }
-            refreshAll(scanDuplicatesNow = false)
+            val isNowBookmarked = withContext(Dispatchers.IO) { db.toggleBookmark(item.id) }
+            _toastMessage.value = if (isNowBookmarked) "Bookmarked ${item.name}" else "Removed bookmark"
+            refreshAll()
         }
     }
 
@@ -753,116 +630,272 @@ class OrbynViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.logActivity(
                 title = "Opened ${item.name}",
-                detail = "${item.sizeLabel} · ${item.sourceLabel}",
+                detail = "${item.sourceLabel} · ${item.sizeLabel}",
                 category = ActivityCategory.EDITS,
                 relatedItemId = item.id,
             )
-            val acts = db.loadActivities()
-            _data.update { it.copy(activities = acts) }
         }
     }
 
-    // --- Real Queries & Sorting ---
+    // --- Real Storage Command Console ---
 
-    fun getLocalFoldersForMove(dataState: OrbynDataState): List<String> {
-        val base = listOf("/", "/Documents", "/Downloads", "/Projects", "/Images", "/Audio", "/Archives")
-        val discovered = dataState.items
-            .filter { it.isFolder && it.volume == StorageVolume.INTERNAL }
-            .map { it.id }
-        return (base + discovered).distinct().sorted()
+    fun executeConsoleCommand(rawInput: String) {
+        val vol = activeVolume()
+        val path = _explorer.value.currentPath.ifBlank { vol.rootPath }
+        val allVols = _data.value.volumes
+        val indexed = _data.value.indexedItems
+        val bookmarks = _data.value.bookmarks
+        viewModelScope.launch {
+            val exec = withContext(Dispatchers.IO) {
+                consoleEngine.execute(rawInput, vol, path, allVols, indexed, bookmarks)
+            }
+            _consoleEntries.update { (it + exec.entry).takeLast(60) }
+            if (exec.scannedDuplicates != null) {
+                _data.update { it.copy(duplicates = exec.scannedDuplicates) }
+            }
+            if (exec.mutatedFilesystem) {
+                db.logActivity(
+                    title = "Console: ${exec.entry.command}",
+                    detail = exec.entry.summary,
+                    category = ActivityCategory.EDITS,
+                )
+                refreshAll()
+            }
+        }
     }
 
-    fun getFilteredExplorerItems(dataState: OrbynDataState, exp: ExplorerUiState): List<OrbynItem> {
-        val base = dataState.items.filter { item ->
-            if (!exp.showHidden && item.isHidden) return@filter false
-            if (exp.categoryFilter != FileCategory.ALL) {
-                !item.isFolder && item.category == exp.categoryFilter
-            } else {
-                item.volume == exp.volume && item.parentPath == exp.currentPath
-            }
-        }
-        val q = exp.filterQuery.trim().lowercase(Locale.US)
-        val filtered = if (q.isEmpty()) base else base.filter {
-            it.name.lowercase(Locale.US).contains(q) ||
-                it.extension.lowercase(Locale.US).contains(q) ||
-                it.searchSnippet.lowercase(Locale.US).contains(q)
-        }
-        val folders = filtered.filter { it.isFolder }.sortedBy { it.name.lowercase(Locale.US) }
-        val files = when (exp.sortMode) {
-            SortMode.MODIFIED -> filtered.filterNot { it.isFolder }.let {
-                if (exp.sortAscending) it.sortedBy { f -> f.modifiedMillis } else it.sortedByDescending { f -> f.modifiedMillis }
-            }
-            SortMode.NAME -> filtered.filterNot { it.isFolder }.let {
-                if (exp.sortAscending) it.sortedBy { f -> f.name.lowercase(Locale.US) } else it.sortedByDescending { f -> f.name.lowercase(Locale.US) }
-            }
-            SortMode.SIZE -> filtered.filterNot { it.isFolder }.let {
-                if (exp.sortAscending) it.sortedBy { f -> f.sizeBytes } else it.sortedByDescending { f -> f.sizeBytes }
-            }
-        }
-        return folders + files
+    fun clearConsole() {
+        _consoleEntries.value = emptyList()
     }
 
-    fun computeSearchResults(dataState: OrbynDataState, searchState: SearchUiState): SearchResultBundle {
+    // --- SAF Folder Mounting ---
+
+    fun mountSafTree(treeUri: Uri) {
+        viewModelScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                val displayName = fileEngine.resolveSafTreeDisplayName(treeUri)
+                db.addMountedSaf(treeUri.toString(), displayName)
+                db.logActivity("Mounted SAF folder '$displayName'", treeUri.toString(), ActivityCategory.INDEX)
+                displayName
+            }
+            refreshAll(showCompleteToast = false)
+            _toastMessage.value = "Mounted '$name'"
+        }
+    }
+
+    fun unmountSafTree(uriString: String, displayName: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                db.removeMountedSaf(uriString)
+                db.logActivity("Unmounted '$displayName'", "Removed from ORBYN", ActivityCategory.INDEX)
+            }
+            refreshAll()
+            _toastMessage.value = "Unmounted '$displayName'"
+        }
+    }
+
+    // --- Spaces ---
+
+    fun setActiveSpace(spaceId: String) { _activeSpaceId.value = spaceId }
+    fun updateSpacesQuery(query: String) { _spacesQuery.value = query }
+
+    fun createSpace(name: String, tags: List<String>, accent: AccentKind) {
+        viewModelScope.launch {
+            val newId = withContext(Dispatchers.IO) {
+                val id = db.insertSpace(name, tags, accent)
+                db.logActivity("Created Space '$name'", "${tags.size} tag(s)", ActivityCategory.SPACES, relatedSpaceId = id)
+                id
+            }
+            _activeSpaceId.value = newId
+            refreshAll()
+            _toastMessage.value = "Created Space '$name'"
+        }
+    }
+
+    fun deleteSpace(spaceId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                db.deleteSpace(spaceId)
+                db.logActivity("Deleted Space", spaceId, ActivityCategory.SPACES)
+            }
+            if (_activeSpaceId.value == spaceId) _activeSpaceId.value = null
+            refreshAll()
+            _toastMessage.value = "Space deleted"
+        }
+    }
+
+    fun linkItemToSpace(item: OrbynItem, spaceId: String) {
+        viewModelScope.launch {
+            val spaceName = withContext(Dispatchers.IO) {
+                db.linkItemToSpace(spaceId, item.id)
+                val name = _data.value.spaces.firstOrNull { it.id == spaceId }?.name ?: "Space"
+                db.logActivity("Linked ${item.name} to $name", "Non-destructive link", ActivityCategory.SPACES, relatedItemId = item.id, relatedSpaceId = spaceId)
+                name
+            }
+            refreshAll()
+            _toastMessage.value = "Linked to $spaceName"
+        }
+    }
+
+    fun unlinkItemFromSpace(itemId: String, spaceId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                db.unlinkItemFromSpace(spaceId, itemId)
+                db.logActivity("Unlinked item from Space", "Original file untouched", ActivityCategory.SPACES, relatedSpaceId = spaceId)
+            }
+            refreshAll()
+            _toastMessage.value = "Removed from Space"
+        }
+    }
+
+    fun addSpaceNote(spaceId: String, title: String, content: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                db.insertNote(spaceId, title, content)
+                db.logActivity("Added Space note '$title'", content.take(60), ActivityCategory.SPACES, relatedSpaceId = spaceId)
+            }
+            refreshAll()
+            _toastMessage.value = "Saved note '$title'"
+        }
+    }
+
+    fun deleteSpaceNote(noteId: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { db.deleteNote(noteId) }
+            refreshAll()
+            _toastMessage.value = "Deleted note"
+        }
+    }
+
+    // --- Search ---
+
+    fun updateSearchQuery(query: String) { _search.update { it.copy(query = query) } }
+    fun updateSearchFilter(filter: FileCategory) { _search.update { it.copy(activeFilter = filter) } }
+    fun toggleSemanticSearch() { _search.update { it.copy(smartMatchEnabled = !it.smartMatchEnabled) } }
+
+    fun computeSearchResults(dataState: OrbynDataState, state: SearchUiState): SearchResultBundle {
         val startNs = System.nanoTime()
-        val raw = searchState.query.trim().lowercase(Locale.US)
+        val raw = state.query.trim().lowercase(Locale.US)
         val tokens = raw.split(" ").filter { it.isNotBlank() }
 
-        var requiredType: String? = null
-        var minSizeBytes: Long? = null
-        var maxDaysOld: Int? = null
-        val terms = mutableListOf<String>()
+        val modifiedLastWeek = tokens.contains("modified:last-week")
+        val typeFilterToken = tokens.firstOrNull { it.startsWith("type:") }?.removePrefix("type:")
+        val sizeGtMb = tokens.firstOrNull { it.startsWith("size:>") && it.endsWith("mb") }
+            ?.removePrefix("size:>")?.removeSuffix("mb")?.toLongOrNull()
+        val textTerms = tokens.filterNot { it.startsWith("modified:") || it.startsWith("type:") || it.startsWith("size:") }
 
-        for (tok in tokens) {
-            when {
-                tok.startsWith("type:") -> requiredType = tok.removePrefix("type:")
-                tok == "modified:today" -> maxDaysOld = 1
-                tok == "modified:last-week" -> maxDaysOld = 7
-                tok.startsWith("size:>1mb") -> minSizeBytes = 1024L * 1024L
-                else -> terms.add(tok)
+        val expandedTerms = if (state.smartMatchEnabled) {
+            textTerms.flatMap { t ->
+                when (t) {
+                    "code", "kotlin" -> listOf(t, "kt", "java", "py", "json", "xml", "gradle")
+                    "notes", "doc", "docs" -> listOf(t, "md", "txt", "pdf", "docx")
+                    "photo", "photos", "img" -> listOf(t, "jpg", "jpeg", "png", "webp", "heic")
+                    "music", "song" -> listOf(t, "mp3", "m4a", "wav", "flac")
+                    "app", "installer" -> listOf(t, "apk")
+                    "zip", "backup" -> listOf(t, "zip", "7z", "tar", "rar")
+                    else -> listOf(t)
+                }
+            }.distinct()
+        } else textTerms
+
+        val weekAgo = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000L
+
+        val fileMatches = dataState.indexedItems.filter { item ->
+            val catOk = state.activeFilter == FileCategory.ALL || item.category == state.activeFilter
+            val weekOk = !modifiedLastWeek || item.modifiedMillis >= weekAgo
+            val extOk = typeFilterToken == null || item.extension.equals(typeFilterToken, ignoreCase = true)
+            val sizeOk = sizeGtMb == null || item.sizeBytes >= sizeGtMb * 1024L * 1024L
+            val textOk = expandedTerms.isEmpty() || expandedTerms.any { term ->
+                item.name.lowercase(Locale.US).contains(term) ||
+                    item.extension.lowercase(Locale.US).contains(term) ||
+                    item.searchSnippet.lowercase(Locale.US).contains(term) ||
+                    item.parentPath.lowercase(Locale.US).contains(term) ||
+                    item.sourceLabel.lowercase(Locale.US).contains(term)
+            }
+            catOk && weekOk && extOk && sizeOk && textOk
+        }
+
+        val spaceMatches = if (textTerms.isEmpty()) dataState.spaces else {
+            dataState.spaces.filter { sp ->
+                expandedTerms.any { t ->
+                    sp.name.lowercase(Locale.US).contains(t) ||
+                        sp.tags.any { it.lowercase(Locale.US).contains(t) } ||
+                        sp.notes.any { it.title.lowercase(Locale.US).contains(t) || it.content.lowercase(Locale.US).contains(t) }
+                }
             }
         }
 
-        val expandedTerms = if (searchState.semanticEnabled) {
-            val out = terms.toMutableList()
-            if (terms.contains("android")) out += listOf("kotlin", "compose", "gradle", "xml", "apk")
-            if (terms.contains("doc") || terms.contains("docs")) out += listOf("pdf", "md", "txt", "docx")
-            if (terms.contains("image") || terms.contains("photo")) out += listOf("png", "jpg", "jpeg", "webp")
-            out.distinct()
-        } else {
-            terms
-        }
+        val elapsed = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+        return SearchResultBundle(
+            localMatches = fileMatches.filter { it.volumeKind != StorageVolumeKind.SAF },
+            spaceMatches = spaceMatches,
+            mountedMatches = fileMatches.filter { it.volumeKind == StorageVolumeKind.SAF },
+            elapsedMs = elapsed,
+        )
+    }
 
-        val now = System.currentTimeMillis()
-        fun matchesItem(item: OrbynItem): Boolean {
-            if (requiredType != null && !item.extension.equals(requiredType, ignoreCase = true)) return false
-            if (minSizeBytes != null && item.sizeBytes < minSizeBytes) return false
-            if (maxDaysOld != null && (now - item.modifiedMillis) > maxDaysOld * 86_400_000L) return false
-            val chipOk = when (searchState.activeFilter) {
-                "Files" -> !item.isFolder
-                "Folders" -> item.isFolder
-                "Documents" -> !item.isFolder && item.category == FileCategory.DOCUMENTS
-                "Images" -> !item.isFolder && item.category == FileCategory.IMAGES
-                "Spaces" -> false
-                else -> true
+    // --- Graph, Timeline, Settings ---
+
+    fun selectGraphNode(nodeId: String) { _selectedGraphNodeId.value = nodeId }
+    fun setActivityFilter(cat: ActivityCategory) { _activityFilter.value = cat }
+
+    fun clearActivities() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { db.clearActivities() }
+            refreshAll()
+            _toastMessage.value = "Timeline cleared"
+        }
+    }
+
+    fun toggleTheme() {
+        val next = !_isDarkTheme.value
+        _isDarkTheme.value = next
+        db.setPref(OrbynDatabase.PREF_DARK_THEME, next.toString())
+    }
+
+    fun updateUserName(name: String) {
+        val clean = name.trim().ifBlank { "Aria" }
+        db.setPref(OrbynDatabase.PREF_USER_NAME, clean)
+        _data.update { it.copy(userName = clean) }
+        _toastMessage.value = "Display name updated"
+    }
+
+    fun getMoveDestinationFolders(): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        _data.value.volumes.filter { it.isWritable && it.kind != StorageVolumeKind.SAF }.forEach { vol ->
+            out.add("${vol.label} /" to vol.rootPath)
+            runCatching {
+                File(vol.rootPath).listFiles()
+                    ?.filter { it.isDirectory && !it.name.startsWith(".") }
+                    ?.sortedBy { it.name.lowercase(Locale.US) }
+                    ?.take(12)
+                    ?.forEach { sub ->
+                        out.add("${vol.kind.shortLabel} / ${sub.name}" to sub.absolutePath)
+                    }
             }
-            if (!chipOk) return false
-            if (expandedTerms.isEmpty()) return true
-            val hay = "${item.name} ${item.parentPath} ${item.extension} ${item.searchSnippet} ${item.sourceLabel}".lowercase(Locale.US)
-            return expandedTerms.any { hay.contains(it) }
         }
+        return out
+    }
 
-        fun matchesSpace(space: OrbynSpace): Boolean {
-            if (searchState.activeFilter != "All" && searchState.activeFilter != "Spaces") return false
-            if (requiredType != null || minSizeBytes != null || maxDaysOld != null) return false
-            if (expandedTerms.isEmpty()) return true
-            val hay = "${space.name} ${space.tags.joinToString(" ")} ${space.notes.joinToString(" ") { it.title + " " + it.content }}".lowercase(Locale.US)
-            return expandedTerms.any { hay.contains(it) }
+    fun findItemById(id: String): OrbynItem? {
+        return _explorer.value.rawEntries.firstOrNull { it.id == id }
+            ?: _data.value.indexedItems.firstOrNull { it.id == id }
+    }
+
+    private fun runIo(
+        action: suspend () -> Any?,
+        successMsg: String,
+        afterSuccess: () -> Unit = { refreshAll() },
+    ) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { action() } }
+                .onSuccess {
+                    _toastMessage.value = successMsg
+                    afterSuccess()
+                }
+                .onFailure { err ->
+                    _toastMessage.value = err.message ?: "Operation failed"
+                }
         }
-
-        val local = dataState.items.filter { it.isLocal && matchesItem(it) }
-        val saf = dataState.items.filter { !it.isLocal && matchesItem(it) }
-        val spaces = dataState.spaces.filter { matchesSpace(it) }
-        val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-        return SearchResultBundle(localItems = local, spaces = spaces, safItems = saf, elapsedMs = elapsedMs)
     }
 }

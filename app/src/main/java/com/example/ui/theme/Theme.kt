@@ -5,79 +5,115 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 
-private val OrbynDarkColorScheme = darkColorScheme(
-    primary = DarkPrimary,
-    onPrimary = DarkOnPrimary,
-    primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = DarkOnPrimaryContainer,
-    secondary = DarkSecondary,
-    onSecondary = DarkOnSecondary,
-    secondaryContainer = DarkSecondaryContainer,
-    onSecondaryContainer = DarkOnSecondaryContainer,
-    tertiary = DarkTertiary,
-    onTertiary = DarkOnTertiary,
-    tertiaryContainer = DarkTertiaryContainer,
-    onTertiaryContainer = DarkOnTertiaryContainer,
-    error = DarkError,
-    onError = DarkOnError,
-    errorContainer = DarkErrorContainer,
-    onErrorContainer = DarkOnErrorContainer,
-    background = DarkBackground,
-    onBackground = DarkOnBackground,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    surfaceContainerLowest = DarkSurfaceContainerLowest,
-    surfaceContainerLow = DarkSurfaceContainerLow,
-    surfaceContainer = DarkSurfaceContainer,
-    surfaceContainerHigh = DarkSurfaceContainerHigh,
-    surfaceContainerHighest = DarkSurfaceContainerHighest,
-    surfaceBright = DarkSurfaceBright,
-    surfaceDim = DarkSurfaceDim,
-    outline = DarkOutline,
-    outlineVariant = DarkOutlineVariant,
-    inverseSurface = DarkInverseSurface,
-    inverseOnSurface = DarkInverseOnSurface,
-    inversePrimary = DarkInversePrimary,
+@Immutable
+data class OrbynExtendedColors(
+    val emeraldPulse: Color,
+    val electricViolet: Color,
+    val cobaltBlue: Color,
+    val cyanPulse: Color,
+    val amberWarning: Color,
+    val dangerRed: Color,
+    val borderSubtle: Color,
+    val borderStrong: Color,
+    val glassSurface: Color,
+    val ambientGlow: Color,
+    val navSurface: Color,
+    val isDark: Boolean,
 )
 
-private val OrbynLightColorScheme = lightColorScheme(
-    primary = LightPrimary,
-    onPrimary = LightOnPrimary,
-    primaryContainer = LightPrimaryContainer,
-    onPrimaryContainer = LightOnPrimaryContainer,
-    secondary = LightSecondary,
-    onSecondary = LightOnSecondary,
-    secondaryContainer = LightSecondaryContainer,
-    onSecondaryContainer = LightOnSecondaryContainer,
-    tertiary = LightTertiary,
-    onTertiary = LightOnTertiary,
-    tertiaryContainer = LightTertiaryContainer,
-    onTertiaryContainer = LightOnTertiaryContainer,
-    error = LightError,
-    onError = LightOnError,
-    errorContainer = LightErrorContainer,
-    onErrorContainer = LightOnErrorContainer,
-    background = LightBackground,
-    onBackground = LightOnBackground,
-    surface = LightSurface,
-    onSurface = LightOnSurface,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightOnSurfaceVariant,
-    surfaceContainerLowest = LightSurfaceContainerLowest,
-    surfaceContainerLow = LightSurfaceContainerLow,
-    surfaceContainer = LightSurfaceContainer,
-    surfaceContainerHigh = LightSurfaceContainerHigh,
-    surfaceContainerHighest = LightSurfaceContainerHighest,
-    surfaceBright = LightSurfaceBright,
-    surfaceDim = LightSurfaceDim,
-    outline = LightOutline,
-    outlineVariant = LightOutlineVariant,
-    inverseSurface = LightInverseSurface,
-    inverseOnSurface = LightInverseOnSurface,
-    inversePrimary = LightInversePrimary,
+private val DarkExtended = OrbynExtendedColors(
+    emeraldPulse = EmeraldPulse,
+    electricViolet = CosmicViolet,
+    cobaltBlue = ElectricCobalt,
+    cyanPulse = CyanPulse,
+    amberWarning = SolarAmber,
+    dangerRed = CrimsonCoral,
+    borderSubtle = HairlineEmerald,
+    borderStrong = HairlineStrong,
+    glassSurface = Color(0xCC101B16),
+    ambientGlow = Color(0xFF0E4D31),
+    navSurface = Color(0xF008100C),
+    isDark = true,
+)
+
+private val LightExtended = OrbynExtendedColors(
+    emeraldPulse = Color(0xFF059669),
+    electricViolet = Color(0xFF6D28D9),
+    cobaltBlue = Color(0xFF2563EB),
+    cyanPulse = Color(0xFF0891B2),
+    amberWarning = Color(0xFFD97706),
+    dangerRed = Color(0xFFDC2626),
+    borderSubtle = LightBorder,
+    borderStrong = Color(0xFF9EB9AB),
+    glassSurface = Color(0xEEFFFFFF),
+    ambientGlow = Color(0xFFB7EAD2),
+    navSurface = Color(0xF5FFFFFF),
+    isDark = false,
+)
+
+val LocalOrbynColors = staticCompositionLocalOf { DarkExtended }
+
+object OrbynThemeTokens {
+    val colors: OrbynExtendedColors
+        @Composable get() = LocalOrbynColors.current
+}
+
+private val DarkColorScheme = darkColorScheme(
+    primary = EmeraldPulse,
+    onPrimary = Color(0xFF042415),
+    primaryContainer = EmeraldGlowSoft,
+    onPrimaryContainer = EmeraldPulse,
+    secondary = CosmicViolet,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFF2A1D4D),
+    onSecondaryContainer = Color(0xFFDCCEFF),
+    tertiary = CyanPulse,
+    onTertiary = Color(0xFF04252C),
+    background = ObsidianVoid,
+    onBackground = TextPrimaryDark,
+    surface = ObsidianVoid,
+    onSurface = TextPrimaryDark,
+    surfaceContainerLowest = ObsidianVoid,
+    surfaceContainerLow = ObsidianLow,
+    surfaceContainer = ObsidianCard,
+    surfaceContainerHigh = ObsidianHigh,
+    surfaceContainerHighest = ObsidianHighest,
+    onSurfaceVariant = TextSecondaryDark,
+    outline = HairlineStrong,
+    outlineVariant = HairlineEmerald,
+    error = CrimsonCoral,
+    onError = Color.White,
+)
+
+private val LightColorScheme = lightColorScheme(
+    primary = Color(0xFF059669),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFD1FAE5),
+    onPrimaryContainer = Color(0xFF064E3B),
+    secondary = Color(0xFF6D28D9),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFEDE9FE),
+    onSecondaryContainer = Color(0xFF3B0764),
+    tertiary = Color(0xFF0891B2),
+    onTertiary = Color.White,
+    background = LightCanvas,
+    onBackground = TextPrimaryLight,
+    surface = LightCanvas,
+    onSurface = TextPrimaryLight,
+    surfaceContainerLowest = LightCard,
+    surfaceContainerLow = LightLow,
+    surfaceContainer = LightCard,
+    surfaceContainerHigh = LightHigh,
+    surfaceContainerHighest = LightHighest,
+    onSurfaceVariant = TextSecondaryLight,
+    outline = LightBorder,
+    outlineVariant = Color(0xFFD2E2D9),
+    error = Color(0xFFDC2626),
+    onError = Color.White,
 )
 
 @Composable
@@ -85,20 +121,14 @@ fun OrbynTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) OrbynDarkColorScheme else OrbynLightColorScheme
-    val extendedColors = if (darkTheme) DarkOrbynExtendedColors else LightOrbynExtendedColors
-
-    CompositionLocalProvider(LocalOrbynColors provides extendedColors) {
+    val scheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val ext = if (darkTheme) DarkExtended else LightExtended
+    CompositionLocalProvider(LocalOrbynColors provides ext) {
         MaterialTheme(
-            colorScheme = colorScheme,
+            colorScheme = scheme,
             typography = OrbynTypography,
             shapes = OrbynShapes,
             content = content,
         )
     }
-}
-
-object OrbynThemeTokens {
-    val colors: OrbynExtendedColors
-        @Composable get() = LocalOrbynColors.current
 }
