@@ -1,0 +1,6 @@
+{
+  "name": "ORBYN",
+  "description": "Dark-first Material 3 Android file manager and universal digital workspace with Explorer, contextual Spaces, Knowledge Graph, universal search, file previews, and Activity log.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

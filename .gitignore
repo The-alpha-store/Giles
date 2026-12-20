@@ -1,0 +1,28 @@
+# Gradle & build outputs
+.gradle/
+.kotlin/
+.build-outputs/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local machine config
+local.properties
+
+# Android Studio / IntelliJ
+*.iml
+.idea/
+.DS_Store
+
+# Signing keys (keep debug.keystore.base64 tracked for CI decoding)
+*.jks
+*.keystore
+!gradle/wrapper/gradle-wrapper.jar
+
+# Logs & temporary files
+*.log
+*.hprof
+.navigation/
+.env
