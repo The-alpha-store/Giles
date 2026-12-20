@@ -422,31 +422,53 @@ private fun NavItemCompact(
 ) {
     val ext = OrbynThemeTokens.colors
     val tint = if (selected) ext.emeraldPulse else MaterialTheme.colorScheme.onSurfaceVariant
-    Column(
+    Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .then(
+                if (selected) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, ext.emeraldPulse.copy(alpha = 0.16f)),
+                        ),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 10.dp, vertical = 5.dp)
             .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = if (selected) selectedIcon else icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(22.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = tint,
-            maxLines = 1,
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                imageVector = if (selected) selectedIcon else icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = tint,
+                maxLines = 1,
+            )
+            Box(
+                modifier = Modifier
+                    .width(if (selected) 20.dp else 0.dp)
+                    .height(2.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) ext.emeraldPulse else Color.Transparent),
+            )
+        }
     }
 }
 

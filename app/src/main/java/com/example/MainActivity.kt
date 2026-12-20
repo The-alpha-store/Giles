@@ -484,10 +484,15 @@ private fun OrbynAppShell(
 
                             composable(OrbynTab.GRAPH.route) {
                                 GraphScreen(
-                                    spaces = dataState.spaces,
-                                    items = dataState.indexedItems,
+                                    dataState = dataState,
                                     selectedNodeId = selectedGraphNodeId,
                                     onSelectNode = { viewModel.selectGraphNode(it) },
+                                    onOpenSearch = { navigateToRoute(ROUTE_SEARCH) },
+                                    onOpenSettings = { showProfileDialog = true },
+                                    onOpenVolume = { vol ->
+                                        viewModel.openVolume(vol)
+                                        navigateToRoute(OrbynTab.FILES.route)
+                                    },
                                     onOpenSpace = { spaceId ->
                                         viewModel.setActiveSpace(spaceId)
                                         navigateToRoute(OrbynTab.SPACES.route)
@@ -495,6 +500,31 @@ private fun OrbynAppShell(
                                     onOpenSpacesHub = { navigateToRoute(OrbynTab.SPACES.route) },
                                     onOpenFile = { itemId ->
                                         viewModel.findItemById(itemId)?.let(::openItemDetails)
+                                    },
+                                    onOpenConsole = { navigateToRoute(ROUTE_CONSOLE) },
+                                    onMountSafFolder = { mountFolderLauncher.launch(null) },
+                                    onGrantAllFilesAccess = ::requestAllFilesAccess,
+                                    onReindexAndScan = { viewModel.refreshAll(scanDuplicatesNow = true, showCompleteToast = true) },
+                                    onScanDuplicates = { viewModel.scanDuplicates() },
+                                    onCreateNewSpace = { showCreateSpaceDialog = true },
+                                    onQuickCreateAction = { showCreateSheet = true },
+                                    onShareReport = {
+                                        val report = buildString {
+                                            appendLine("{")
+                                            appendLine("""  "app": "ORBYN",""")
+                                            appendLine("""  "all_files_access": ${dataState.permissionStatus.hasAllFilesAccess},""")
+                                            appendLine("""  "volumes": ${dataState.volumes.size},""")
+                                            appendLine("""  "indexed_files": ${dataState.indexedFileCount},""")
+                                            appendLine("""  "duplicate_groups": ${dataState.duplicates.size},""")
+                                            appendLine("""  "device_free": "${com.example.data.OrbynFileEngine.formatFileSize(dataState.storage.deviceFreeBytes)}"""")
+                                            append("}")
+                                        }
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "ORBYN Storage Report")
+                                            putExtra(Intent.EXTRA_TEXT, report)
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share storage report"))
                                     },
                                 )
                             }
